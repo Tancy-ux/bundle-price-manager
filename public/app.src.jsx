@@ -4,6 +4,8 @@ const { useState, useEffect, useMemo, useRef } = React;
 // can be edited in the catalog. This only tidies the screen; middleware.js and
 // lib/teamRules.js enforce the limits.
 const IS_TEAM = window.APP_VIEW === "team";
+// the Sales page is hidden from the sidebar for now; set to true to bring it back
+const SHOW_SALES = false;
 
 const money = (n) =>
   isNaN(n) || n == null
@@ -102,12 +104,25 @@ function diffSet(baseline, current) {
   };
 }
 
+// a random id for this browser, sent with every save so the Activity page can
+// tell your own changes from everyone else's (there are no personal accounts)
+const CLIENT_ID = (() => {
+  try {
+    let id = localStorage.getItem("clientId");
+    if (!id) localStorage.setItem("clientId", (id = uid() + uid()));
+    return id;
+  } catch {
+    return "";
+  }
+})();
+
 const SAVE_DELAY_MS = 600;
 async function apiPutDiff(diff) {
   const r = await fetch("/api/data", {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
+      "X-Client-Id": CLIENT_ID,
       ...(IS_TEAM ? {} : { "X-App-View": "admin" }),
     },
     body: JSON.stringify(diff),
@@ -123,7 +138,28 @@ function App() {
   // a future Shopify sync won't re-add them. Restoring from Trash clears the entry.
   const [excludedSkus, setExcludedSkus] = useState([]);
   const [excludedBundleNames, setExcludedBundleNames] = useState([]);
+  // the change log, kept by the server (lib/activity.js); admin only
+  const [activity, setActivity] = useState([]);
+  // the newest entry this browser has seen on the Activity page: later ones
+  // count as new. An entry's own time (the server's), so clocks don't matter
+  const [activitySeenAt, setActivitySeenAt] = useState(() => {
+    try {
+      return localStorage.getItem("activitySeenAt") || "";
+    } catch {
+      return "";
+    }
+  });
   const [tab, setTab] = useState("zoho");
+  // Activity counts as seen once it's open (remembered for the next visit), but
+  // the "new" marks stay on screen until you leave the page, however you leave
+  useEffect(() => {
+    const newest = activity[0]?.at;
+    if (tab !== "activity" || !newest) return;
+    try {
+      localStorage.setItem("activitySeenAt", newest);
+    } catch {}
+    return () => setActivitySeenAt(newest);
+  }, [tab, activity]);
   // which Zoho table the Stock page shows
   const [zohoTable, setZohoTable] = useState("items");
   // the switch at the top of To do and Archive
@@ -184,6 +220,7 @@ function App() {
       setExcludedSkus(initial.excludedSkus);
       setExcludedBundleNames(initial.excludedBundleNames);
       baselineRef.current = initial;
+      setActivity(d.activity || []);
       setLastSyncAt(d.lastSyncAt || null);
       setReady(true);
     })();
@@ -281,6 +318,7 @@ function App() {
             setTrash(merged.trash);
             setExcludedSkus(merged.excludedSkus);
             setExcludedBundleNames(merged.excludedBundleNames);
+            setActivity(d.activity || []);
             if (d.lastSyncAt !== undefined) setLastSyncAt(d.lastSyncAt || null);
             if (res.stale)
               flash("Someone changed that price just before you. The latest is shown, so change it again if needed.");
@@ -355,6 +393,7 @@ function App() {
     setTrash(merged.trash);
     setExcludedSkus(merged.excludedSkus);
     setExcludedBundleNames(merged.excludedBundleNames);
+    setActivity(d.activity || []);
     setLastSyncAt(d.lastSyncAt || null);
   }
 
@@ -440,7 +479,7 @@ function App() {
     try {
       const r = await fetch("/api/push-price", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Client-Id": CLIENT_ID },
         body: JSON.stringify({ kind, id: item.id, price }),
       });
       const j = await r.json();
@@ -448,6 +487,7 @@ function App() {
         flash(j.error || "Push failed");
         return;
       }
+      if (j.activity) setActivity(j.activity);
       if (kind === "product") {
         setProducts((cur) => cur.map((p) => (p.id === item.id ? j.item : p)));
         baselineRef.current = {
@@ -519,7 +559,9 @@ function App() {
     setTrash((t) => [entry, ...t]);
     showUndo(`Deleted "${b.name}"`, () => {
       setBundles((cur) => [b, ...cur]);
-      setTrash((t) => t.filter((e) => e !== entry));
+      // by id, not by entry: a save in between replaces the Trash list with the
+      // server's copy, and the entry would no longer be the same object
+      setTrash((t) => t.filter((e) => e.item.id !== b.id));
       unexcludeBundleName(b.name);
     });
   }
@@ -534,7 +576,7 @@ function App() {
     setTrash((t) => [entry, ...t]);
     showUndo(`Deleted "${p.name}"`, () => {
       setProducts((cur) => [p, ...cur]);
-      setTrash((t) => t.filter((e) => e !== entry));
+      setTrash((t) => t.filter((e) => e.item.id !== p.id));
       if (p.sku) unexcludeSku(p.sku);
       else unexcludeBundleName(p.name);
     });
@@ -548,30 +590,11 @@ function App() {
       if (entry.item.sku) unexcludeSku(entry.item.sku);
       else unexcludeBundleName(entry.item.name);
     }
-    setTrash((t) => t.filter((e) => e !== entry));
+    setTrash((t) => t.filter((e) => e.item.id !== entry.item.id));
     flash("Restored");
   }
-  // permanently remove a single item from Trash (not recoverable)
-  async function deleteFromTrash(entry) {
-    const ok = await askConfirm({
-      title: `Permanently delete "${entry.item.name}"?`,
-      detail: "This can't be undone.",
-      confirmLabel: "Delete permanently",
-    });
-    if (!ok) return;
-    setTrash((t) => t.filter((e) => e !== entry));
-    flash("Deleted for good");
-  }
-  async function emptyTrash() {
-    const ok = await askConfirm({
-      title: `Permanently delete all ${trash.length} item${trash.length > 1 ? "s" : ""} in Trash?`,
-      detail: "This can't be undone.",
-      confirmLabel: "Empty trash",
-    });
-    if (!ok) return;
-    setTrash([]);
-    flash("Trash emptied");
-  }
+  // nothing is ever removed from Trash for good: an entry only leaves by
+  // being restored (the server enforces this too, see lib/mergeData.js)
 
   // promote a no-SKU bundle into the product list
   function promoteToProduct(b) {
@@ -585,6 +608,9 @@ function App() {
     };
     setProducts((cur) => [np, ...cur]);
     setBundles(bundles.filter((x) => x.id !== b.id));
+    // the bundle itself (its components, history) goes to Trash, so it can be
+    // brought back like anything else that's removed
+    setTrash((t) => [{ kind: "bundle", item: b, at: new Date().toISOString() }, ...t]);
     flash(`Moved "${b.name}" to Products`);
   }
 
@@ -703,6 +729,10 @@ function App() {
     null,
   );
 
+  // changes made from other browsers since this one last looked at Activity
+  const newActivity = activity.filter(
+    (a) => a.at > activitySeenAt && !(CLIENT_ID && a.client === CLIENT_ID),
+  ).length;
   const openTab = (k) => {
     setTab(k);
     if (k === "products") setProductJumpQuery("");
@@ -718,7 +748,7 @@ function App() {
         tab={tab}
         onTab={openTab}
         groups={[
-          ["Inventory", [["zoho"], ...(IS_TEAM ? [] : [["sales"]])]],
+          ["Inventory", [["zoho"], ...(IS_TEAM || !SHOW_SALES ? [] : [["sales"]])]],
           ["Catalog", [["products"], ["bundles"]]],
           ["Upkeep", [["todo", staleList.length + oosList.length, true], ["archive"]]],
         ]}
@@ -733,6 +763,7 @@ function App() {
             {stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced"}
           </div>
         </div>
+        <div className="sbRow">
         <button
           className="sbSync"
           onClick={syncNow}
@@ -755,6 +786,21 @@ function App() {
                 : "Sync with Shopify"}
           </span>
         </button>
+        {/* the change log: a quiet icon, with a small dot when others have
+            changed something since this browser last looked */}
+        {!IS_TEAM && (
+          <button
+            className={`sbAct${tab === "activity" ? " on" : ""}${newActivity ? " dot" : ""}`}
+            onClick={() => openTab("activity")}
+            title={newActivity ? `Activity: ${newActivity} new` : "Activity"}
+            aria-label="Activity"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              {NAV_ICONS.activity}
+            </svg>
+          </button>
+        )}
+        </div>
         {IS_TEAM && (
           <button
             className="sbSync"
@@ -1007,9 +1053,10 @@ function App() {
           <Trash
             trash={trash}
             onRestore={restoreFromTrash}
-            onDelete={deleteFromTrash}
-            onEmpty={emptyTrash}
           />
+        )}
+        {tab === "activity" && !IS_TEAM && (
+          <Activity log={activity} seenAt={activitySeenAt} />
         )}
       </div>
           </div>
@@ -1078,6 +1125,7 @@ const TAB_LABELS = {
   bundles: "Bundles",
   todo: "To do",
   archive: "Archive",
+  activity: "Activity",
 };
 
 const NAV_ICONS = {
@@ -1107,6 +1155,12 @@ const NAV_ICONS = {
     <>
       <rect x="3" y="4" width="18" height="5" rx="1" />
       <path d="M5 9v10h14V9M10 13h4" />
+    </>
+  ),
+  activity: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
     </>
   ),
 };
@@ -6527,7 +6581,147 @@ function ReorderRow({ r, onSave, showVendor, sold }) {
   );
 }
 
-function Trash({ trash, onRestore, onDelete, onEmpty }) {
+// what an Activity entry says happened (see lib/activity.js for the entries)
+const FIELD_NAMES = {
+  sku: "SKU",
+  items: "components",
+  giftIncluded: "gift included",
+  skipped: "skipped in To do",
+};
+function activityText(a) {
+  switch (a.action) {
+    case "added":
+      return "Added";
+    case "deleted":
+      return "Deleted (in Trash, can be restored)";
+    case "removed":
+      return "Removed";
+    case "restored":
+      return "Restored from Trash";
+    case "renamed":
+      return `Renamed from "${a.from}"`;
+    case "price":
+      return `Price changed from ${money(a.from)} to ${money(a.to)}`;
+    case "discontinued":
+      return "Marked discontinued";
+    case "reactivated":
+      return "Brought back from discontinued";
+    case "pushed":
+      return `Pushed ${money(a.to)} to Shopify`;
+    default:
+      return `Changed ${(a.fields || []).map((f) => FIELD_NAMES[f] || f).join(", ")}`;
+  }
+}
+
+// every change to the catalog, newest first. Entries from other browsers that
+// arrived since this one last looked are marked "new".
+function Activity({ log, seenAt }) {
+  const [who, setWho] = useState("others"); // others | all
+  const mine = (a) => !!CLIENT_ID && a.client === CLIENT_ID;
+  const rows = who === "all" ? log : log.filter((a) => !mine(a));
+  const tag = (text, color) => (
+    <span
+      style={{
+        marginLeft: 6,
+        fontSize: 10,
+        fontWeight: 700,
+        textTransform: "uppercase",
+        letterSpacing: 0.4,
+        padding: "1px 6px",
+        borderRadius: 999,
+        verticalAlign: "middle",
+        whiteSpace: "nowrap",
+        color,
+        border: `1px solid ${color}`,
+      }}
+    >
+      {text}
+    </span>
+  );
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
+        {[
+          ["others", "Changes by others"],
+          ["all", "All changes"],
+        ].map(([k, label]) => (
+          <button key={k} onClick={() => setWho(k)} style={catPill(who === k)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <div
+          style={{
+            textAlign: "center",
+            padding: "60px 20px",
+            background: "var(--card)",
+            border: "1px solid var(--line)",
+            borderRadius: 6,
+          }}
+        >
+          <h2 className="serif" style={{ fontSize: 26, margin: "0 0 6px" }}>
+            Nothing here yet
+          </h2>
+          <p style={{ color: "var(--muted)", maxWidth: 420, margin: "0 auto", lineHeight: 1.5 }}>
+            Deletes, renames, restores and other edits to products and bundles
+            are listed here as they happen. Bundle price changes stay in History.
+          </p>
+        </div>
+      ) : (
+        <div
+          style={{
+            background: "var(--card)",
+            border: "1px solid var(--line)",
+            borderRadius: 6,
+            overflow: "hidden",
+          }}
+        >
+          {rows.map((a, i) => (
+            <div
+              key={i}
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                padding: "11px 16px",
+                borderBottom: "1px solid var(--line)",
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>
+                  {a.name}
+                  {tag(a.kind, a.kind === "product" ? "var(--sage)" : "var(--amber)")}
+                  {a.at > seenAt && !mine(a) && tag("new", "var(--clay)")}
+                </div>
+                <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 2 }}>
+                  {activityText(a)}
+                </div>
+              </div>
+              <div
+                style={{
+                  fontSize: 12,
+                  color: "var(--muted)",
+                  textAlign: "right",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <div style={{ fontWeight: 600, color: "var(--ink)" }}>
+                  {mine(a) ? "You (this browser)" : a.by === "team" ? "Team page" : "Admin"}
+                </div>
+                {new Date(a.at).toLocaleDateString()}{" "}
+                {new Date(a.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Trash({ trash, onRestore }) {
   if (!trash.length)
     return (
       <div
@@ -6550,35 +6744,16 @@ function Trash({ trash, onRestore, onDelete, onEmpty }) {
             lineHeight: 1.5,
           }}
         >
-          Deleted bundles and products land here. You can restore them anytime,
-          or empty the trash to remove them for good.
+          Deleted bundles and products land here. You can restore them anytime.
         </p>
       </div>
     );
   return (
     <div>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12,
-        }}
-      >
-        <p style={{ margin: 0, fontSize: 14 }}>
-          {trash.length} deleted item{trash.length > 1 ? "s" : ""}.
-        </p>
-        <button
-          onClick={onEmpty}
-          style={{
-            ...btnSec,
-            color: "var(--clay)",
-            borderColor: "var(--clayDim)",
-          }}
-        >
-          Empty trash
-        </button>
-      </div>
+      <p style={{ margin: "0 0 12px", fontSize: 14 }}>
+        {trash.length} deleted item{trash.length > 1 ? "s" : ""}. Restore any of
+        them anytime.
+      </p>
       <div
         style={{
           background: "var(--card)",
@@ -6605,21 +6780,9 @@ function Trash({ trash, onRestore, onDelete, onEmpty }) {
                 {e.kind} · deleted {new Date(e.at).toLocaleDateString()}
               </div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button onClick={() => onRestore(e)} style={btnSec}>
-                Restore
-              </button>
-              <button
-                onClick={() => onDelete(e)}
-                style={{
-                  ...btnSec,
-                  color: "var(--clay)",
-                  borderColor: "var(--clayDim)",
-                }}
-              >
-                Delete
-              </button>
-            </div>
+            <button onClick={() => onRestore(e)} style={btnSec}>
+              Restore
+            </button>
           </div>
         ))}
       </div>

@@ -10,7 +10,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { fetchShopifyCatalog, computeSync, pushVariantPrice, pushHistory } from "./lib/shopifySync.js";
-import { mergeUpserts, mergeTrash, mergeSet } from "./lib/mergeData.js";
+import { mergeUpserts, mergeTrash, mergeSet, restoredOnly } from "./lib/mergeData.js";
+import { logActivity, addActivity, whoFrom } from "./lib/activity.js";
 import { EMPTY_REORDER, REFRESH_COOLDOWN_MS, zohoConfig, fetchZohoReorder, mergeReorder, patchReorderRow, patchManualRow } from "./lib/zohoReorder.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -82,11 +83,17 @@ app.put("/api/data", (req, res) => {
     return res.status(400).json({ error: "productsDiff and bundlesDiff are required" });
   }
   const prev = readData();
+  const products = mergeUpserts(prev.products || [], productsDiff.upserts, productsDiff.deletes);
+  const bundles = mergeUpserts(prev.bundles || [], bundlesDiff.upserts, bundlesDiff.deletes);
+  const trash = mergeTrash(prev.trash || [], trashDiff?.upserts, restoredOnly(trashDiff?.deletes, products, bundles));
+  // no sign-in locally, so go by which page the save came from
+  const who = whoFrom(req.headers, req.headers["x-app-view"] === "admin" ? "admin" : "team");
   const saved = writeData({
     ...prev,
-    products: mergeUpserts(prev.products || [], productsDiff.upserts, productsDiff.deletes),
-    bundles: mergeUpserts(prev.bundles || [], bundlesDiff.upserts, bundlesDiff.deletes),
-    trash: mergeTrash(prev.trash || [], trashDiff?.upserts, trashDiff?.deletes),
+    products,
+    bundles,
+    trash,
+    activity: logActivity(prev, { products, bundles, trash }, who),
     excludedSkus: mergeSet(prev.excludedSkus, excludedSkusDiff?.added, excludedSkusDiff?.removed),
     excludedBundleNames: mergeSet(prev.excludedBundleNames, excludedBundleNamesDiff?.added, excludedBundleNamesDiff?.removed),
   });
@@ -159,9 +166,10 @@ app.post("/api/push-price", async (req, res) => {
     const from = item[priceField] || 0;
     const updatedItem = { ...item, [priceField]: price, history: pushHistory(item, from, price) };
 
-    writeData({ ...base, [kind === "product" ? "products" : "bundles"]: mergeUpserts(list || [], [updatedItem], []) });
+    const activity = addActivity(base.activity, [{ kind, id, name: item.name, action: "pushed", to: price }], whoFrom(req.headers, "admin"));
+    writeData({ ...base, [kind === "product" ? "products" : "bundles"]: mergeUpserts(list || [], [updatedItem], []), activity });
 
-    res.json({ ok: true, item: updatedItem });
+    res.json({ ok: true, item: updatedItem, activity });
   } catch (e) {
     console.error("push-price error:", e);
     res.status(500).json({ error: "push-price error", detail: String(e?.message || e) });

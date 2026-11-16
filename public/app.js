@@ -10,6 +10,8 @@ const {
 // can be edited in the catalog. This only tidies the screen; middleware.js and
 // lib/teamRules.js enforce the limits.
 const IS_TEAM = window.APP_VIEW === "team";
+// the Sales page is hidden from the sidebar for now; set to true to bring it back
+const SHOW_SALES = false;
 const money = n => isNaN(n) || n == null ? "—" : new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
@@ -102,12 +104,25 @@ function diffSet(baseline, current) {
     removed: [...baseSet].filter(x => !curSet.has(x))
   };
 }
+
+// a random id for this browser, sent with every save so the Activity page can
+// tell your own changes from everyone else's (there are no personal accounts)
+const CLIENT_ID = (() => {
+  try {
+    let id = localStorage.getItem("clientId");
+    if (!id) localStorage.setItem("clientId", id = uid() + uid());
+    return id;
+  } catch {
+    return "";
+  }
+})();
 const SAVE_DELAY_MS = 600;
 async function apiPutDiff(diff) {
   const r = await fetch("/api/data", {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
+      "X-Client-Id": CLIENT_ID,
       ...(IS_TEAM ? {} : {
         "X-App-View": "admin"
       })
@@ -124,7 +139,28 @@ function App() {
   // a future Shopify sync won't re-add them. Restoring from Trash clears the entry.
   const [excludedSkus, setExcludedSkus] = useState([]);
   const [excludedBundleNames, setExcludedBundleNames] = useState([]);
+  // the change log, kept by the server (lib/activity.js); admin only
+  const [activity, setActivity] = useState([]);
+  // the newest entry this browser has seen on the Activity page: later ones
+  // count as new. An entry's own time (the server's), so clocks don't matter
+  const [activitySeenAt, setActivitySeenAt] = useState(() => {
+    try {
+      return localStorage.getItem("activitySeenAt") || "";
+    } catch {
+      return "";
+    }
+  });
   const [tab, setTab] = useState("zoho");
+  // Activity counts as seen once it's open (remembered for the next visit), but
+  // the "new" marks stay on screen until you leave the page, however you leave
+  useEffect(() => {
+    const newest = activity[0]?.at;
+    if (tab !== "activity" || !newest) return;
+    try {
+      localStorage.setItem("activitySeenAt", newest);
+    } catch {}
+    return () => setActivitySeenAt(newest);
+  }, [tab, activity]);
   // which Zoho table the Stock page shows
   const [zohoTable, setZohoTable] = useState("items");
   // the switch at the top of To do and Archive
@@ -187,6 +223,7 @@ function App() {
       setExcludedSkus(initial.excludedSkus);
       setExcludedBundleNames(initial.excludedBundleNames);
       baselineRef.current = initial;
+      setActivity(d.activity || []);
       setLastSyncAt(d.lastSyncAt || null);
       setReady(true);
     })();
@@ -273,6 +310,7 @@ function App() {
           setTrash(merged.trash);
           setExcludedSkus(merged.excludedSkus);
           setExcludedBundleNames(merged.excludedBundleNames);
+          setActivity(d.activity || []);
           if (d.lastSyncAt !== undefined) setLastSyncAt(d.lastSyncAt || null);
           if (res.stale) flash("Someone changed that price just before you. The latest is shown, so change it again if needed.");
         } else if (res && res.signin) {
@@ -350,6 +388,7 @@ function App() {
     setTrash(merged.trash);
     setExcludedSkus(merged.excludedSkus);
     setExcludedBundleNames(merged.excludedBundleNames);
+    setActivity(d.activity || []);
     setLastSyncAt(d.lastSyncAt || null);
   }
 
@@ -430,7 +469,8 @@ function App() {
       const r = await fetch("/api/push-price", {
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "X-Client-Id": CLIENT_ID
         },
         body: JSON.stringify({
           kind,
@@ -443,6 +483,7 @@ function App() {
         flash(j.error || "Push failed");
         return;
       }
+      if (j.activity) setActivity(j.activity);
       if (kind === "product") {
         setProducts(cur => cur.map(p => p.id === item.id ? j.item : p));
         baselineRef.current = {
@@ -514,7 +555,9 @@ function App() {
     setTrash(t => [entry, ...t]);
     showUndo(`Deleted "${b.name}"`, () => {
       setBundles(cur => [b, ...cur]);
-      setTrash(t => t.filter(e => e !== entry));
+      // by id, not by entry: a save in between replaces the Trash list with the
+      // server's copy, and the entry would no longer be the same object
+      setTrash(t => t.filter(e => e.item.id !== b.id));
       unexcludeBundleName(b.name);
     });
   }
@@ -532,7 +575,7 @@ function App() {
     setTrash(t => [entry, ...t]);
     showUndo(`Deleted "${p.name}"`, () => {
       setProducts(cur => [p, ...cur]);
-      setTrash(t => t.filter(e => e !== entry));
+      setTrash(t => t.filter(e => e.item.id !== p.id));
       if (p.sku) unexcludeSku(p.sku);else unexcludeBundleName(p.name);
     });
   }
@@ -544,30 +587,11 @@ function App() {
       setProducts(cur => [entry.item, ...cur]);
       if (entry.item.sku) unexcludeSku(entry.item.sku);else unexcludeBundleName(entry.item.name);
     }
-    setTrash(t => t.filter(e => e !== entry));
+    setTrash(t => t.filter(e => e.item.id !== entry.item.id));
     flash("Restored");
   }
-  // permanently remove a single item from Trash (not recoverable)
-  async function deleteFromTrash(entry) {
-    const ok = await askConfirm({
-      title: `Permanently delete "${entry.item.name}"?`,
-      detail: "This can't be undone.",
-      confirmLabel: "Delete permanently"
-    });
-    if (!ok) return;
-    setTrash(t => t.filter(e => e !== entry));
-    flash("Deleted for good");
-  }
-  async function emptyTrash() {
-    const ok = await askConfirm({
-      title: `Permanently delete all ${trash.length} item${trash.length > 1 ? "s" : ""} in Trash?`,
-      detail: "This can't be undone.",
-      confirmLabel: "Empty trash"
-    });
-    if (!ok) return;
-    setTrash([]);
-    flash("Trash emptied");
-  }
+  // nothing is ever removed from Trash for good: an entry only leaves by
+  // being restored (the server enforces this too, see lib/mergeData.js)
 
   // promote a no-SKU bundle into the product list
   function promoteToProduct(b) {
@@ -581,6 +605,13 @@ function App() {
     };
     setProducts(cur => [np, ...cur]);
     setBundles(bundles.filter(x => x.id !== b.id));
+    // the bundle itself (its components, history) goes to Trash, so it can be
+    // brought back like anything else that's removed
+    setTrash(t => [{
+      kind: "bundle",
+      item: b,
+      at: new Date().toISOString()
+    }, ...t]);
     flash(`Moved "${b.name}" to Products`);
   }
 
@@ -682,6 +713,9 @@ function App() {
   const discontinuedCount = products.filter(p => !p.active).length + bundles.filter(b => b.active === false).length;
   // freshest stock check across all products, for the "synced" indicator
   const stockUpdatedAt = products.reduce((max, p) => p.stockUpdatedAt && p.stockUpdatedAt > (max || "") ? p.stockUpdatedAt : max, null);
+
+  // changes made from other browsers since this one last looked at Activity
+  const newActivity = activity.filter(a => a.at > activitySeenAt && !(CLIENT_ID && a.client === CLIENT_ID)).length;
   const openTab = k => {
     setTab(k);
     if (k === "products") setProductJumpQuery("");
@@ -695,12 +729,14 @@ function App() {
   }, /*#__PURE__*/React.createElement(Sidebar, {
     tab: tab,
     onTab: openTab,
-    groups: [["Inventory", [["zoho"], ...(IS_TEAM ? [] : [["sales"]])]], ["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length + oosList.length, true], ["archive"]]]]
+    groups: [["Inventory", [["zoho"], ...(IS_TEAM || !SHOW_SALES ? [] : [["sales"]])]], ["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length + oosList.length, true], ["archive"]]]]
   }, /*#__PURE__*/React.createElement("div", {
     className: "sbStats"
   }, /*#__PURE__*/React.createElement("b", null, products.length), " products \xB7 ", /*#__PURE__*/React.createElement("b", null, bundles.length), " bundles", /*#__PURE__*/React.createElement("div", {
     className: saving ? "busy" : "ok"
-  }, saving ? "saving…" : "saved ✓"), /*#__PURE__*/React.createElement("div", null, "stock", " ", stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced")), /*#__PURE__*/React.createElement("button", {
+  }, saving ? "saving…" : "saved ✓"), /*#__PURE__*/React.createElement("div", null, "stock", " ", stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced")), /*#__PURE__*/React.createElement("div", {
+    className: "sbRow"
+  }, /*#__PURE__*/React.createElement("button", {
     className: "sbSync",
     onClick: syncNow,
     disabled: syncing || !syncEligible,
@@ -712,7 +748,15 @@ function App() {
     d: "M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"
   }), /*#__PURE__*/React.createElement("path", {
     d: "M18 3v4h-4M6 21v-4h4"
-  })), /*#__PURE__*/React.createElement("span", null, syncing ? "Syncing…" : lastSyncAt ? `Shopify · synced ${timeAgo(lastSyncAt)}` : "Sync with Shopify")), IS_TEAM && /*#__PURE__*/React.createElement("button", {
+  })), /*#__PURE__*/React.createElement("span", null, syncing ? "Syncing…" : lastSyncAt ? `Shopify · synced ${timeAgo(lastSyncAt)}` : "Sync with Shopify")), !IS_TEAM && /*#__PURE__*/React.createElement("button", {
+    className: `sbAct${tab === "activity" ? " on" : ""}${newActivity ? " dot" : ""}`,
+    onClick: () => openTab("activity"),
+    title: newActivity ? `Activity: ${newActivity} new` : "Activity",
+    "aria-label": "Activity"
+  }, /*#__PURE__*/React.createElement("svg", {
+    viewBox: "0 0 24 24",
+    "aria-hidden": "true"
+  }, NAV_ICONS.activity))), IS_TEAM && /*#__PURE__*/React.createElement("button", {
     className: "sbSync",
     title: "Admin sign in",
     onClick: () => location.assign("/login")
@@ -902,9 +946,10 @@ function App() {
     products: products
   }), tab === "archive" && !IS_TEAM && archiveView === "trash" && /*#__PURE__*/React.createElement(Trash, {
     trash: trash,
-    onRestore: restoreFromTrash,
-    onDelete: deleteFromTrash,
-    onEmpty: emptyTrash
+    onRestore: restoreFromTrash
+  }), tab === "activity" && !IS_TEAM && /*#__PURE__*/React.createElement(Activity, {
+    log: activity,
+    seenAt: activitySeenAt
   }))))));
 }
 
@@ -956,7 +1001,8 @@ const TAB_LABELS = {
   products: "Products",
   bundles: "Bundles",
   todo: "To do",
-  archive: "Archive"
+  archive: "Archive",
+  activity: "Activity"
 };
 const NAV_ICONS = {
   zoho: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
@@ -1010,6 +1056,13 @@ const NAV_ICONS = {
     rx: "1"
   }), /*#__PURE__*/React.createElement("path", {
     d: "M5 9v10h14V9M10 13h4"
+  })),
+  activity: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("circle", {
+    cx: "12",
+    cy: "12",
+    r: "9"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M12 7v5l3 2"
   }))
 };
 
@@ -6029,11 +6082,146 @@ function ReorderRow({
     }
   }, sold ? sold.month.pieces : 0, " last month")));
 }
+
+// what an Activity entry says happened (see lib/activity.js for the entries)
+const FIELD_NAMES = {
+  sku: "SKU",
+  items: "components",
+  giftIncluded: "gift included",
+  skipped: "skipped in To do"
+};
+function activityText(a) {
+  switch (a.action) {
+    case "added":
+      return "Added";
+    case "deleted":
+      return "Deleted (in Trash, can be restored)";
+    case "removed":
+      return "Removed";
+    case "restored":
+      return "Restored from Trash";
+    case "renamed":
+      return `Renamed from "${a.from}"`;
+    case "price":
+      return `Price changed from ${money(a.from)} to ${money(a.to)}`;
+    case "discontinued":
+      return "Marked discontinued";
+    case "reactivated":
+      return "Brought back from discontinued";
+    case "pushed":
+      return `Pushed ${money(a.to)} to Shopify`;
+    default:
+      return `Changed ${(a.fields || []).map(f => FIELD_NAMES[f] || f).join(", ")}`;
+  }
+}
+
+// every change to the catalog, newest first. Entries from other browsers that
+// arrived since this one last looked are marked "new".
+function Activity({
+  log,
+  seenAt
+}) {
+  const [who, setWho] = useState("others"); // others | all
+  const mine = a => !!CLIENT_ID && a.client === CLIENT_ID;
+  const rows = who === "all" ? log : log.filter(a => !mine(a));
+  const tag = (text, color) => /*#__PURE__*/React.createElement("span", {
+    style: {
+      marginLeft: 6,
+      fontSize: 10,
+      fontWeight: 700,
+      textTransform: "uppercase",
+      letterSpacing: 0.4,
+      padding: "1px 6px",
+      borderRadius: 999,
+      verticalAlign: "middle",
+      whiteSpace: "nowrap",
+      color,
+      border: `1px solid ${color}`
+    }
+  }, text);
+  return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 6,
+      marginBottom: 12
+    }
+  }, [["others", "Changes by others"], ["all", "All changes"]].map(([k, label]) => /*#__PURE__*/React.createElement("button", {
+    key: k,
+    onClick: () => setWho(k),
+    style: catPill(who === k)
+  }, label))), rows.length === 0 ? /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      padding: "60px 20px",
+      background: "var(--card)",
+      border: "1px solid var(--line)",
+      borderRadius: 6
+    }
+  }, /*#__PURE__*/React.createElement("h2", {
+    className: "serif",
+    style: {
+      fontSize: 26,
+      margin: "0 0 6px"
+    }
+  }, "Nothing here yet"), /*#__PURE__*/React.createElement("p", {
+    style: {
+      color: "var(--muted)",
+      maxWidth: 420,
+      margin: "0 auto",
+      lineHeight: 1.5
+    }
+  }, "Deletes, renames, restores and other edits to products and bundles are listed here as they happen. Bundle price changes stay in History.")) : /*#__PURE__*/React.createElement("div", {
+    style: {
+      background: "var(--card)",
+      border: "1px solid var(--line)",
+      borderRadius: 6,
+      overflow: "hidden"
+    }
+  }, rows.map((a, i) => /*#__PURE__*/React.createElement("div", {
+    key: i,
+    style: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 12,
+      padding: "11px 16px",
+      borderBottom: "1px solid var(--line)"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 14,
+      fontWeight: 600
+    }
+  }, a.name, tag(a.kind, a.kind === "product" ? "var(--sage)" : "var(--amber)"), a.at > seenAt && !mine(a) && tag("new", "var(--clay)")), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12.5,
+      color: "var(--muted)",
+      marginTop: 2
+    }
+  }, activityText(a))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 12,
+      color: "var(--muted)",
+      textAlign: "right",
+      whiteSpace: "nowrap"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 600,
+      color: "var(--ink)"
+    }
+  }, mine(a) ? "You (this browser)" : a.by === "team" ? "Team page" : "Admin"), new Date(a.at).toLocaleDateString(), " ", new Date(a.at).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit"
+  }))))));
+}
 function Trash({
   trash,
-  onRestore,
-  onDelete,
-  onEmpty
+  onRestore
 }) {
   if (!trash.length) return /*#__PURE__*/React.createElement("div", {
     style: {
@@ -6056,27 +6244,13 @@ function Trash({
       margin: "0 auto",
       lineHeight: 1.5
     }
-  }, "Deleted bundles and products land here. You can restore them anytime, or empty the trash to remove them for good."));
-  return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+  }, "Deleted bundles and products land here. You can restore them anytime."));
+  return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("p", {
     style: {
-      display: "flex",
-      justifyContent: "space-between",
-      alignItems: "center",
-      marginBottom: 12
-    }
-  }, /*#__PURE__*/React.createElement("p", {
-    style: {
-      margin: 0,
+      margin: "0 0 12px",
       fontSize: 14
     }
-  }, trash.length, " deleted item", trash.length > 1 ? "s" : "", "."), /*#__PURE__*/React.createElement("button", {
-    onClick: onEmpty,
-    style: {
-      ...btnSec,
-      color: "var(--clay)",
-      borderColor: "var(--clayDim)"
-    }
-  }, "Empty trash")), /*#__PURE__*/React.createElement("div", {
+  }, trash.length, " deleted item", trash.length > 1 ? "s" : "", ". Restore any of them anytime."), /*#__PURE__*/React.createElement("div", {
     style: {
       background: "var(--card)",
       border: "1px solid var(--line)",
@@ -6103,22 +6277,10 @@ function Trash({
       fontSize: 11.5,
       color: "var(--muted)"
     }
-  }, e.kind, " \xB7 deleted ", new Date(e.at).toLocaleDateString())), /*#__PURE__*/React.createElement("div", {
-    style: {
-      display: "flex",
-      gap: 8
-    }
-  }, /*#__PURE__*/React.createElement("button", {
+  }, e.kind, " \xB7 deleted ", new Date(e.at).toLocaleDateString())), /*#__PURE__*/React.createElement("button", {
     onClick: () => onRestore(e),
     style: btnSec
-  }, "Restore"), /*#__PURE__*/React.createElement("button", {
-    onClick: () => onDelete(e),
-    style: {
-      ...btnSec,
-      color: "var(--clay)",
-      borderColor: "var(--clayDim)"
-    }
-  }, "Delete"))))));
+  }, "Restore")))));
 }
 const btnPri = {
   background: "var(--ink)",

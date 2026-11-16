@@ -309,6 +309,12 @@ and they can edit prices, notes and dates, and run Sync and Zoho Refresh. The
 server ignores anything else they send (see `lib/teamRules.js`), and Push price
 and Trash are admin-only. Their price changes show as "Team edited" in History.
 
+**Activity (admin only):** every delete, restore, rename and other edit to a
+product or bundle is logged by the server (see `lib/activity.js`), with whether
+it came from the admin or the team page. The Activity button beside Sync shows a
+small dot when another browser has changed something since you last looked. Bundle price changes are left to History.
+Nothing is deleted for good: Trash can only be emptied by restoring.
+
 **Sales table:** pieces and value per item for the last month, 6 months and
 year, from Zoho sales orders. Admin only. `.github/workflows/zoho-sales.yml`
 refreshes it daily, and the token needs `ZohoInventory.salesorders.READ`.

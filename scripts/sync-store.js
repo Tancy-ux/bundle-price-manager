@@ -320,7 +320,10 @@ if (!additions.length) {
   process.exit(0);
 }
 
+// ...base: keep everything else stored with the catalog (the change log, the
+// deleted-item exclusions, the last sync time)
 const merged = {
+  ...base,
   products: [...base.products, ...additions],
   bundles: base.bundles,
   trash: base.trash || [],

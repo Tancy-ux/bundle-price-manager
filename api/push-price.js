@@ -17,6 +17,7 @@
 import { Redis } from "@upstash/redis";
 import { pushVariantPrice, pushHistory } from "../lib/shopifySync.js";
 import { mergeUpserts } from "../lib/mergeData.js";
+import { addActivity, whoFrom } from "../lib/activity.js";
 
 let _redis;
 function getRedis() {
@@ -80,14 +81,17 @@ export default async function handler(req, res) {
     await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: base }));
     await redis.ltrim(BACKUPS, 0, MAX_BACKUPS - 1);
 
+    // only a signed-in admin reaches this route (see middleware.js)
+    const activity = addActivity(base.activity, [{ kind, id, name: item.name, action: "pushed", to: price }], whoFrom(req.headers, "admin"));
     const saved = {
       ...base,
       [kind === "product" ? "products" : "bundles"]: mergeUpserts(list || [], [updatedItem], []),
+      activity,
       updatedAt: new Date().toISOString(),
     };
     await redis.set(KEY, saved);
 
-    return res.status(200).json({ ok: true, item: updatedItem });
+    return res.status(200).json({ ok: true, item: updatedItem, activity });
   } catch (e) {
     console.error("push-price error:", e);
     return res.status(500).json({ error: "push-price error", detail: String(e?.message || e) });

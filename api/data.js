@@ -11,7 +11,8 @@
 //   UPSTASH_REDIS_REST_TOKEN / KV_REST_API_TOKEN
 
 import { Redis } from "@upstash/redis";
-import { mergeUpserts, mergeTrash, mergeSet } from "../lib/mergeData.js";
+import { mergeUpserts, mergeTrash, mergeSet, restoredOnly } from "../lib/mergeData.js";
+import { logActivity, whoFrom } from "../lib/activity.js";
 import { applyTeamSave, keepTeamEdits } from "../lib/teamRules.js";
 import { isAdmin } from "../lib/auth.js";
 
@@ -38,8 +39,8 @@ const TEAM_BACKUP_EVERY_S = 60 * 60;
 
 const EMPTY = { products: [], bundles: [], trash: [], updatedAt: null };
 
-// what the no-password team view gets: everything but Trash
-export const forTeam = (doc) => ({ ...doc, trash: [] });
+// what the no-password team view gets: everything but Trash and the change log
+export const forTeam = (doc) => ({ ...doc, trash: [], activity: [] });
 
 export default async function handler(req, res) {
   try {
@@ -68,6 +69,7 @@ export default async function handler(req, res) {
       if (!admin) {
         const { doc, changed, stale } = applyTeamSave(prev, req.body);
         if (!changed) return res.status(200).json({ ok: true, data: forTeam(prev), stale });
+        doc.activity = logActivity(prev, doc, whoFrom(req.headers, "team"));
         // at most one backup an hour, so team saves can't push out the rest
         if (await redis.set(TEAM_BACKUP_LOCK, "1", { nx: true, ex: TEAM_BACKUP_EVERY_S })) {
           await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: prev }));
@@ -81,11 +83,15 @@ export default async function handler(req, res) {
       await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: prev }));
       await redis.ltrim(BACKUPS, 0, MAX_BACKUPS - 1);
 
+      const products = mergeUpserts(prev.products || [], keepTeamEdits(prev.products, productsDiff.upserts, "price"), productsDiff.deletes);
+      const bundles = mergeUpserts(prev.bundles || [], keepTeamEdits(prev.bundles, bundlesDiff.upserts, "storedPrice"), bundlesDiff.deletes);
+      const trash = mergeTrash(prev.trash || [], trashDiff?.upserts, restoredOnly(trashDiff?.deletes, products, bundles));
       const saved = {
         ...prev,
-        products: mergeUpserts(prev.products || [], keepTeamEdits(prev.products, productsDiff.upserts, "price"), productsDiff.deletes),
-        bundles: mergeUpserts(prev.bundles || [], keepTeamEdits(prev.bundles, bundlesDiff.upserts, "storedPrice"), bundlesDiff.deletes),
-        trash: mergeTrash(prev.trash || [], trashDiff?.upserts, trashDiff?.deletes),
+        products,
+        bundles,
+        trash,
+        activity: logActivity(prev, { products, bundles, trash }, whoFrom(req.headers, "admin")),
         excludedSkus: mergeSet(prev.excludedSkus, excludedSkusDiff?.added, excludedSkusDiff?.removed),
         excludedBundleNames: mergeSet(prev.excludedBundleNames, excludedBundleNamesDiff?.added, excludedBundleNamesDiff?.removed),
         updatedAt: new Date().toISOString(),

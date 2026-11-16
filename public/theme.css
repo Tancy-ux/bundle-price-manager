@@ -88,6 +88,16 @@ button{transition:background-color .15s,border-color .15s,color .15s,opacity .15
     padding:8px 11px;font-size:12.5px;font-weight:600;cursor:pointer;color:var(--sbInk);white-space:nowrap;overflow:hidden;
     transition:border-color .15s}
   .sbSync:hover:not(:disabled){border-color:var(--brass)}
+  /* Sync, with the small Activity button beside it (under it when collapsed) */
+  .sbRow{display:flex;gap:6px}
+  .sbRow .sbSync{flex:1;min-width:0}
+  .sbAct{position:relative;flex:none;display:grid;place-items:center;width:36px;border:1px solid rgba(239,233,223,.2);
+    background:transparent;border-radius:4px;color:var(--sbDim);cursor:pointer;transition:border-color .15s,color .15s}
+  .sbAct svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .sbAct:hover,.sbAct.on{border-color:var(--brass);color:var(--sbInk)}
+  .sbAct.dot::after{content:"";position:absolute;top:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--sbGold)}
+  .sidebar.slim .sbRow{flex-direction:column}
+  .sidebar.slim .sbAct{width:auto;height:34px}
   .sbSync:disabled{opacity:.55;cursor:default}
   .sbCollapse{border:0;background:none;color:var(--sbDim);cursor:pointer;font-size:12px;padding:4px 11px;
     display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden}
