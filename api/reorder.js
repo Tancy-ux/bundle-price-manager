@@ -6,7 +6,7 @@
 //   PATCH {id, expectedDate?, notes?} → save one row's hand-entered fields
 //
 // The Refresh button is throttled to once per 2h (Zoho caps API calls per
-// day, and this is reachable by anyone who can load the app, team included).
+// day, and anyone with the zoho-edit permission can press it).
 // The scheduled 8-hourly refresh doesn't count towards it.
 //
 // Env vars: the Upstash pair (same as api/data.js) plus

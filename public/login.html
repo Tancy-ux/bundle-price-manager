@@ -19,7 +19,8 @@
 <body>
 <form id="f">
   <h1>Bundle Price Manager</h1>
-  <input id="p" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autofocus required />
+  <input id="n" type="text" placeholder="Your name" aria-label="Your name" autocomplete="username" autocapitalize="words" autofocus required />
+  <input id="p" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required />
   <button id="b" type="submit">Sign in</button>
   <p id="e" role="alert"></p>
 </form>
@@ -33,7 +34,7 @@
       var r = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: document.getElementById("p").value }),
+        body: JSON.stringify({ name: document.getElementById("n").value, password: document.getElementById("p").value }),
       });
       if (r.ok) return location.replace("/");
       var j = await r.json().catch(function () { return {}; });

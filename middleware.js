@@ -1,43 +1,42 @@
 // Decides who reaches what on the hosted app (Vercel Edge Middleware).
-//   Team (no password): /inventory, plus the data calls it needs.
-//   Admin (signed in at /login): everything.
-// api/data.js narrows what the team's data calls can read and change.
-// Active only when BASIC_AUTH_PASS is set. Otherwise the site is open, same as
-// the local server.
+// Everyone signs in at /login with their name and password, and each API call
+// needs a permission from their role (see ROLES in lib/auth.js).
+// Active only when APP_USERS or BASIC_AUTH_PASS is set (see lib/auth.js).
+// Otherwise the site is open, same as the local server.
 
 import { next } from "@vercel/edge";
-import { authEnabled, isAdmin } from "./lib/auth.js";
+import { authEnabled, whoIs, can } from "./lib/auth.js";
 
-const OPEN_PATHS = new Set([
-  "/login",
-  "/login.html",
-  "/api/login",
-  "/api/logout",
-  "/inventory",
-  "/inventory.html",
-  "/app.js",
-  "/theme.css",
-]);
+const OPEN_PATHS = new Set(["/login", "/login.html", "/api/login", "/api/logout", "/theme.css"]);
 
-const TEAM_CALLS = {
-  "/api/data": ["GET", "PUT"],
-  "/api/reorder": ["GET", "POST", "PATCH"],
-  "/api/sync": ["POST"],
+// what each API call needs (any one of the list); every other API call (Sync,
+// Shopify pushes) needs catalog-edit. api/data.js trims what GET returns to
+// what the person may see.
+const API_NEEDS = {
+  "/api/data": { GET: ["catalog", "zoho"], PUT: ["catalog-edit"] },
+  "/api/sales": { GET: ["sales"] },
+  "/api/reorder": { GET: ["zoho"], POST: ["zoho-edit"], PATCH: ["zoho-edit"] },
 };
+
+const json = (status, body) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 export default async function middleware(req) {
   if (!authEnabled()) return next();
 
   const url = new URL(req.url);
   const path = url.pathname;
-  if (OPEN_PATHS.has(path) || TEAM_CALLS[path]?.includes(req.method)) return next();
-  if (await isAdmin(req.headers.get("cookie"))) return next();
+  if (OPEN_PATHS.has(path)) return next();
+  // the old no-password team link: everyone signs in now
+  if (path === "/inventory" || path === "/inventory.html") return Response.redirect(new URL("/", url), 302);
 
-  if (path.startsWith("/api/")) {
-    return new Response(JSON.stringify({ error: "admin sign-in required" }), {
-      status: 401,
-      headers: { "Content-Type": "application/json" },
-    });
+  const person = await whoIs(req.headers.get("cookie"));
+  if (!person) {
+    if (path.startsWith("/api/")) return json(401, { error: "Signed out, sign in again", signin: true });
+    return Response.redirect(new URL("/login", url), 302);
   }
-  return Response.redirect(new URL("/login", url), 302);
+  if (path.startsWith("/api/") && !can(person, API_NEEDS[path]?.[req.method] || "catalog-edit")) {
+    return json(403, { error: "You don't have access to this" });
+  }
+  return next();
 }

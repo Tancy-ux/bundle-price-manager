@@ -40,7 +40,7 @@ npm run build
 ```
 
 Colours, fonts and the top bar are in `public/theme.css` (shared with the
-team's `/inventory` page); the sidebar's styles are in `public/index.html`.
+sign-in page); the sidebar's styles are in `public/index.html`.
 
 ---
 
@@ -99,10 +99,21 @@ hosted copy instead uses **`api/data.js`** (a Vercel function) backed by
    `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (or `KV_REST_API_*`;
    the code accepts either). Redeploy.
 4. **Lock it down.** Project → **Settings → Environment Variables** → add
-   `BASIC_AUTH_PASS`. `middleware.js` then sends everything except the team view
+   `BASIC_AUTH_PASS`. `middleware.js` then sends everything
    to the `/login` page (it stays signed in for 30 days). Until it's set the URL
    is open to anyone.
    Redeploy.
+   **A password per person:** add `APP_USERS` instead, as
+   `Name:role:password` with a comma between people, e.g.
+   `Tanushree:admin:xxxx,Mansi:viewer:yyyy` (no commas in a password, no colons
+   in a name). Roles: `admin` can do everything; `viewer` can look at every
+   page except Sales and Trash, and can't change anything (no edits, Sync,
+   Shopify pushes, or Zoho Refresh, notes, dates or quantities). Roles are defined in `ROLES` in `lib/auth.js`, so a new kind
+   of access is a new line there. Each person signs in with their name
+   (capitals and spaces don't matter) and their password, and Activity shows
+   who made each change. Once `APP_USERS` is set, `BASIC_AUTH_PASS` no longer
+   signs anyone in. Redeploy after changing it. With only `BASIC_AUTH_PASS`,
+   any name works with that password.
 5. **Load your catalog once.** Locally, make a `.env` file next to
    `package.json` with the two `UPSTASH_REDIS_REST_*` values (copy from the
    Upstash console), then:
@@ -303,15 +314,16 @@ inactive locations (Head Office, Mumbai), which are left out. Items is cut
 down to SKUs active in this catalog (i.e. live on Shopify); Composite items is
 every active composite in Zoho. Both are pulled with the same refresh.
 
-**Sharing it with the team:** `/inventory` is the team view and needs no
-password, so anyone with the link can use it. It has every tab except Trash,
-and they can edit prices, notes and dates, and run Sync and Zoho Refresh. The
-server ignores anything else they send (see `lib/teamRules.js`), and Push price
-and Trash are admin-only. Their price changes show as "Team edited" in History.
+**Sharing it with the team:** everyone signs in with their own name and
+password (`APP_USERS`, above), and sees only what their role allows;
+`middleware.js` checks the role on every request. The old no-password
+`/inventory` link now just opens the main page, which asks them to sign in.
+Price changes made from the old team page still show as "Team edited" in
+History.
 
-**Activity (admin only):** every delete, restore, rename and other edit to a
-product or bundle is logged by the server (see `lib/activity.js`), with whether
-it came from the admin or the team page. The Activity button beside Sync shows a
+**Activity:** every delete, restore, rename and other edit to a
+product or bundle is logged by the server (see `lib/activity.js`), with
+who made it. Admins and viewers can see it. The Activity button beside Sync shows a
 small dot when another browser has changed something since you last looked. Bundle price changes are left to History.
 Nothing is deleted for good: Trash can only be emptied by restoring.
 

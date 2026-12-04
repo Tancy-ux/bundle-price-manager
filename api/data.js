@@ -13,8 +13,8 @@
 import { Redis } from "@upstash/redis";
 import { mergeUpserts, mergeTrash, mergeSet, restoredOnly } from "../lib/mergeData.js";
 import { logActivity, whoFrom } from "../lib/activity.js";
-import { applyTeamSave, keepTeamEdits } from "../lib/teamRules.js";
-import { isAdmin } from "../lib/auth.js";
+import { keepTeamEdits } from "../lib/teamRules.js";
+import { whoIs, can } from "../lib/auth.js";
 
 let _redis;
 function getRedis() {
@@ -33,30 +33,40 @@ function getRedis() {
 
 const KEY = "bundle-manager:data";
 const BACKUPS = "bundle-manager:backups";
-const TEAM_BACKUP_LOCK = "bundle-manager:team-backup-lock";
 const MAX_BACKUPS = 20;
-const TEAM_BACKUP_EVERY_S = 60 * 60;
 
 const EMPTY = { products: [], bundles: [], trash: [], updatedAt: null };
 
-// what the no-password team view gets: everything but Trash and the change log
-export const forTeam = (doc) => ({ ...doc, trash: [], activity: [] });
+// what each person gets: everything with catalog-edit; without it no Trash;
+// without catalog only what the Zoho tab uses (which SKUs are live, and their
+// names), no prices, bundles or log
+const forViewer = (doc) => ({ ...doc, trash: [] });
+const forZohoOnly = (doc) => ({
+  products: (doc.products || []).map(({ id, sku, name, active }) => ({ id, sku, name, active })),
+  bundles: [],
+  trash: [],
+  activity: [],
+  updatedAt: doc.updatedAt,
+});
 
 export default async function handler(req, res) {
   try {
     const redis = getRedis();
-    const admin = await isAdmin(req.headers.cookie);
+    // middleware.js has already checked they're signed in and may make this call
+    const person = await whoIs(req.headers.cookie);
+    const catalog = can(person, "catalog");
+    const catalogEdit = can(person, "catalog-edit");
 
     if (req.method === "GET") {
       const data = (await redis.get(KEY)) || EMPTY;
-      return res.status(200).json(admin ? data : forTeam(data));
+      // me: who this is and what they may do, so the page shows only that
+      const me = { name: person?.name || null, perms: person?.perms || [] };
+      const shown = catalogEdit ? data : catalog ? forViewer(data) : forZohoOnly(data);
+      return res.status(200).json({ ...shown, me });
     }
 
     if (req.method === "PUT") {
-      // the admin page says so, so an expired sign-in can't save as the team
-      if (req.headers["x-app-view"] === "admin" && !admin) {
-        return res.status(401).json({ error: "Signed out, sign in again", signin: true });
-      }
+      if (!catalogEdit) return res.status(403).json({ error: "You can't change the catalog" });
       const { productsDiff, bundlesDiff, trashDiff, excludedSkusDiff, excludedBundleNamesDiff } = req.body || {};
       if (!productsDiff || !bundlesDiff) {
         return res.status(400).json({ error: "productsDiff and bundlesDiff are required" });
@@ -65,19 +75,6 @@ export default async function handler(req, res) {
       // read fresh — not the client's idea of what was there, so a
       // concurrent edit from someone else isn't silently discarded
       const prev = (await redis.get(KEY)) || EMPTY;
-
-      if (!admin) {
-        const { doc, changed, stale } = applyTeamSave(prev, req.body);
-        if (!changed) return res.status(200).json({ ok: true, data: forTeam(prev), stale });
-        doc.activity = logActivity(prev, doc, whoFrom(req.headers, "team"));
-        // at most one backup an hour, so team saves can't push out the rest
-        if (await redis.set(TEAM_BACKUP_LOCK, "1", { nx: true, ex: TEAM_BACKUP_EVERY_S })) {
-          await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: prev }));
-          await redis.ltrim(BACKUPS, 0, MAX_BACKUPS - 1);
-        }
-        await redis.set(KEY, doc);
-        return res.status(200).json({ ok: true, data: forTeam(doc), stale });
-      }
 
       // rolling backup of the previous version (last 20 kept)
       await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: prev }));
@@ -91,7 +88,7 @@ export default async function handler(req, res) {
         products,
         bundles,
         trash,
-        activity: logActivity(prev, { products, bundles, trash }, whoFrom(req.headers, "admin")),
+        activity: logActivity(prev, { products, bundles, trash }, whoFrom(req.headers, "admin", person.name)),
         excludedSkus: mergeSet(prev.excludedSkus, excludedSkusDiff?.added, excludedSkusDiff?.removed),
         excludedBundleNames: mergeSet(prev.excludedBundleNames, excludedBundleNamesDiff?.added, excludedBundleNamesDiff?.removed),
         updatedAt: new Date().toISOString(),

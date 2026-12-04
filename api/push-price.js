@@ -18,6 +18,7 @@ import { Redis } from "@upstash/redis";
 import { pushVariantPrice, pushHistory } from "../lib/shopifySync.js";
 import { mergeUpserts } from "../lib/mergeData.js";
 import { addActivity, whoFrom } from "../lib/activity.js";
+import { whoIs } from "../lib/auth.js";
 
 let _redis;
 function getRedis() {
@@ -81,8 +82,9 @@ export default async function handler(req, res) {
     await redis.lpush(BACKUPS, JSON.stringify({ at: new Date().toISOString(), data: base }));
     await redis.ltrim(BACKUPS, 0, MAX_BACKUPS - 1);
 
-    // only a signed-in admin reaches this route (see middleware.js)
-    const activity = addActivity(base.activity, [{ kind, id, name: item.name, action: "pushed", to: price }], whoFrom(req.headers, "admin"));
+    // only someone signed in reaches this route (see middleware.js)
+    const person = await whoIs(req.headers.cookie);
+    const activity = addActivity(base.activity, [{ kind, id, name: item.name, action: "pushed", to: price }], whoFrom(req.headers, "admin", person?.name));
     const saved = {
       ...base,
       [kind === "product" ? "products" : "bundles"]: mergeUpserts(list || [], [updatedItem], []),

@@ -188,10 +188,8 @@ function writeReorder(doc) {
   return doc;
 }
 
-// the team view (hosted, it's the page that needs no password)
-app.get("/inventory", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "inventory.html"));
-});
+// the old no-password team link: everyone uses the main page now
+app.get("/inventory", (req, res) => res.redirect("/"));
 
 // the sign-in page. There's no password locally, so any entry gets in
 app.get("/login", (req, res) => {

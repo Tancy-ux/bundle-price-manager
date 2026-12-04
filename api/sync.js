@@ -30,8 +30,6 @@ function getRedis() {
   return _redis;
 }
 
-import { isAdmin } from "../lib/auth.js";
-import { forTeam } from "./data.js";
 
 const KEY = "bundle-manager:data";
 const BACKUPS = "bundle-manager:backups";
@@ -76,8 +74,8 @@ export default async function handler(req, res) {
     merged.updatedAt = new Date().toISOString();
     await redis.set(KEY, merged);
 
-    const admin = await isAdmin(req.headers.cookie);
-    return res.status(200).json({ ok: true, summary, data: admin ? merged : forTeam(merged) });
+    // only people with the catalog permission reach this (see middleware.js)
+    return res.status(200).json({ ok: true, summary, data: merged });
   } catch (e) {
     console.error("sync error:", e);
     return res.status(500).json({ error: "sync error", detail: String(e?.message || e) });

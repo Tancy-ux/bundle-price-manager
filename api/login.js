@@ -1,8 +1,9 @@
-// Admin sign-in. POST {password} sets the session cookie (see lib/auth.js).
+// Sign-in. POST {name, password} sets the session cookie for that person (see
+// lib/auth.js).
 // Wrong passwords are limited per address, so the password can't be guessed
 // by sending many tries at once.
 import { Redis } from "@upstash/redis";
-import { passwordMatches, sessionCookie } from "../lib/auth.js";
+import { findUser, sessionCookie } from "../lib/auth.js";
 
 const MAX_FAILS = 10;
 const WINDOW_S = 15 * 60;
@@ -38,11 +39,12 @@ export default async function handler(req, res) {
   if (tries > MAX_FAILS) {
     return res.status(429).json({ error: "Too many wrong tries. Wait 15 minutes." });
   }
-  if (!(await passwordMatches(req.body?.password))) {
+  const user = await findUser(req.body?.name, req.body?.password);
+  if (!user) {
     await new Promise((ok) => setTimeout(ok, 800));
-    return res.status(401).json({ error: "Wrong password" });
+    return res.status(401).json({ error: "Wrong name or password" });
   }
   if (r) await r.del(key).catch(() => {});
-  res.setHeader("Set-Cookie", await sessionCookie());
-  return res.status(200).json({ ok: true });
+  res.setHeader("Set-Cookie", await sessionCookie(user));
+  return res.status(200).json({ ok: true, name: user.name });
 }

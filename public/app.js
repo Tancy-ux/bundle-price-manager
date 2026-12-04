@@ -6,12 +6,18 @@ const {
   useRef
 } = React;
 
-// the no-password view (/inventory): no Trash or Shopify pushes, and only prices
-// can be edited in the catalog. This only tidies the screen; middleware.js and
-// lib/teamRules.js enforce the limits.
-const IS_TEAM = window.APP_VIEW === "team";
-// the Sales page is hidden from the sidebar for now; set to true to bring it back
-const SHOW_SALES = false;
+// what the signed-in person may do (lib/auth.js ROLES), from /api/data's `me`
+// on first load. Everything until then, and locally, where there's no sign-in.
+// This only tidies the screen; middleware.js enforces it.
+// catalog: see products, bundles, prices, Activity; catalogEdit: change them,
+// and Trash, Sync, Shopify pushes; sales: the Sales page and Sold column
+const CAN = {
+  catalog: true,
+  catalogEdit: true,
+  zoho: true,
+  zohoEdit: true,
+  sales: true
+};
 const money = n => isNaN(n) || n == null ? "—" : new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
@@ -123,7 +129,7 @@ async function apiPutDiff(diff) {
     headers: {
       "Content-Type": "application/json",
       "X-Client-Id": CLIENT_ID,
-      ...(IS_TEAM ? {} : {
+      ...(!CAN.catalogEdit ? {} : {
         "X-App-View": "admin"
       })
     },
@@ -210,6 +216,15 @@ function App() {
   useEffect(() => {
     (async () => {
       const d = await apiGet();
+      if (d.me) {
+        const perms = d.me.perms || [];
+        CAN.catalog = perms.includes("catalog");
+        CAN.catalogEdit = perms.includes("catalog-edit");
+        CAN.zoho = perms.includes("zoho");
+        CAN.zohoEdit = perms.includes("zoho-edit");
+        CAN.sales = perms.includes("sales");
+        if (!CAN.catalog) setTab("zoho");
+      }
       const initial = {
         products: d.products || [],
         bundles: d.bundles || [],
@@ -253,20 +268,10 @@ function App() {
       if (!saveInFlightRef.current) setSaving(false);
       return;
     }
-    if (IS_TEAM) {
-      // the price this tab last saw, so the server can refuse a change made on
-      // top of a price someone else has since changed
-      const seen = (list, field) => new Map(list.map(x => [x.id, x[field] || 0]));
-      const productWas = seen(baseline.products, "price");
-      const bundleWas = seen(baseline.bundles, "storedPrice");
-      productsDiff.upserts = productsDiff.upserts.map(u => ({
-        ...u,
-        _was: productWas.get(u.id)
-      }));
-      bundlesDiff.upserts = bundlesDiff.upserts.map(u => ({
-        ...u,
-        _was: bundleWas.get(u.id)
-      }));
+    // view-only: nothing to send (the server would refuse it anyway)
+    if (!CAN.catalogEdit) {
+      setSaving(false);
+      return;
     }
     let cancel = false;
     // wait for a pause in typing, so one edit is one save (and one history
@@ -717,6 +722,9 @@ function App() {
   // changes made from other browsers since this one last looked at Activity
   const newActivity = activity.filter(a => a.at > activitySeenAt && !(CLIENT_ID && a.client === CLIENT_ID)).length;
   const openTab = k => {
+    if (!CAN.catalog && k !== "zoho") return;
+    if (k === "sales" && !CAN.sales) return;
+    if (k === "activity" && !CAN.catalog) return;
     setTab(k);
     if (k === "products") setProductJumpQuery("");
     if (k === "todo" || k === "bundles") setBundleJumpTarget(null);
@@ -729,14 +737,14 @@ function App() {
   }, /*#__PURE__*/React.createElement(Sidebar, {
     tab: tab,
     onTab: openTab,
-    groups: [["Inventory", [["zoho"], ...(IS_TEAM || !SHOW_SALES ? [] : [["sales"]])]], ["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length + oosList.length, true], ["archive"]]]]
-  }, /*#__PURE__*/React.createElement("div", {
+    groups: CAN.catalog ? [["Inventory", [["zoho"], ...(CAN.sales ? [["sales"]] : [])]], ["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length, true], ["archive"]]]] : [["Inventory", [["zoho"]]]]
+  }, CAN.catalog && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "sbStats"
-  }, /*#__PURE__*/React.createElement("b", null, products.length), " products \xB7 ", /*#__PURE__*/React.createElement("b", null, bundles.length), " bundles", /*#__PURE__*/React.createElement("div", {
+  }, /*#__PURE__*/React.createElement("b", null, products.length), " products \xB7 ", /*#__PURE__*/React.createElement("b", null, bundles.length), " bundles", CAN.catalogEdit ? /*#__PURE__*/React.createElement("div", {
     className: saving ? "busy" : "ok"
-  }, saving ? "saving…" : "saved ✓"), /*#__PURE__*/React.createElement("div", null, "stock", " ", stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced")), /*#__PURE__*/React.createElement("div", {
+  }, saving ? "saving…" : "saved ✓") : /*#__PURE__*/React.createElement("div", null, "view only"), /*#__PURE__*/React.createElement("div", null, "stock", " ", stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced")), /*#__PURE__*/React.createElement("div", {
     className: "sbRow"
-  }, /*#__PURE__*/React.createElement("button", {
+  }, CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
     className: "sbSync",
     onClick: syncNow,
     disabled: syncing || !syncEligible,
@@ -748,7 +756,7 @@ function App() {
     d: "M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"
   }), /*#__PURE__*/React.createElement("path", {
     d: "M18 3v4h-4M6 21v-4h4"
-  })), /*#__PURE__*/React.createElement("span", null, syncing ? "Syncing…" : lastSyncAt ? `Shopify · synced ${timeAgo(lastSyncAt)}` : "Sync with Shopify")), !IS_TEAM && /*#__PURE__*/React.createElement("button", {
+  })), /*#__PURE__*/React.createElement("span", null, syncing ? "Syncing…" : lastSyncAt ? `Shopify · synced ${timeAgo(lastSyncAt)}` : "Sync with Shopify")), /*#__PURE__*/React.createElement("button", {
     className: `sbAct${tab === "activity" ? " on" : ""}${newActivity ? " dot" : ""}`,
     onClick: () => openTab("activity"),
     title: newActivity ? `Activity: ${newActivity} new` : "Activity",
@@ -756,16 +764,7 @@ function App() {
   }, /*#__PURE__*/React.createElement("svg", {
     viewBox: "0 0 24 24",
     "aria-hidden": "true"
-  }, NAV_ICONS.activity))), IS_TEAM && /*#__PURE__*/React.createElement("button", {
-    className: "sbSync",
-    title: "Admin sign in",
-    onClick: () => location.assign("/login")
-  }, /*#__PURE__*/React.createElement("svg", {
-    viewBox: "0 0 24 24",
-    "aria-hidden": "true"
-  }, /*#__PURE__*/React.createElement("path", {
-    d: "M14 4h5v16h-5M4 12h11M11 8l4 4-4 4"
-  })), /*#__PURE__*/React.createElement("span", null, "Admin sign in")), !IS_TEAM && location.protocol === "https:" && /*#__PURE__*/React.createElement("button", {
+  }, NAV_ICONS.activity)))), location.protocol === "https:" && /*#__PURE__*/React.createElement("button", {
     className: "sbSync",
     title: "Sign out",
     onClick: async () => {
@@ -872,7 +871,7 @@ function App() {
     onDelete: deleteBundle,
     onPromote: promoteToProduct,
     onSkip: skipBundle,
-    pushPrice: IS_TEAM ? null : pushPriceToShopify,
+    pushPrice: !CAN.catalogEdit ? null : pushPriceToShopify,
     onJumpToProduct: jumpToProduct,
     initialOpenBundle: bundleJumpTarget
   }), tab === "bundles" && /*#__PURE__*/React.createElement(Bundles, {
@@ -885,7 +884,7 @@ function App() {
     onPromote: promoteToProduct,
     onSkip: skipBundle,
     stickyTop: headerH,
-    pushPrice: IS_TEAM ? null : pushPriceToShopify,
+    pushPrice: !CAN.catalogEdit ? null : pushPriceToShopify,
     onJumpToProduct: jumpToProduct,
     initialOpenBundle: bundleJumpTarget
   }), tab === "products" && /*#__PURE__*/React.createElement(Products, {
@@ -895,7 +894,7 @@ function App() {
     onDelete: deleteProduct,
     flash: flash,
     stickyTop: headerH,
-    pushPrice: IS_TEAM ? null : pushPriceToShopify,
+    pushPrice: !CAN.catalogEdit ? null : pushPriceToShopify,
     initialQuery: productJumpQuery,
     onJumpToBundle: jumpToBundle
   }), tab === "todo" && todoView === "stock" && /*#__PURE__*/React.createElement(StockIssues, {
@@ -908,14 +907,14 @@ function App() {
     onDelete: deleteBundle,
     onPromote: promoteToProduct,
     onSkip: skipBundle,
-    pushPrice: IS_TEAM ? null : pushPriceToShopify,
+    pushPrice: !CAN.catalogEdit ? null : pushPriceToShopify,
     onJumpToProduct: jumpToProduct,
     onExport: exportOOS
-  }), tab === "archive" && !IS_TEAM && /*#__PURE__*/React.createElement(PageSwitch, {
+  }), tab === "archive" && CAN.catalogEdit && /*#__PURE__*/React.createElement(PageSwitch, {
     value: archiveView,
     onChange: setArchiveView,
     options: [["discontinued", `Discontinued (${discontinuedCount})`], ["trash", `Trash (${trash.length})`]]
-  }), tab === "archive" && (IS_TEAM || archiveView === "discontinued") && /*#__PURE__*/React.createElement(Discontinued, {
+  }), tab === "archive" && (!CAN.catalogEdit || archiveView === "discontinued") && /*#__PURE__*/React.createElement(Discontinued, {
     products: products,
     setProducts: setProducts,
     bundles: bundles,
@@ -937,17 +936,17 @@ function App() {
     stickyTop: headerH,
     flash: flash,
     products: products
-  })), tab === "sales" && !IS_TEAM && /*#__PURE__*/React.createElement(Reorder, {
+  })), tab === "sales" && CAN.sales && /*#__PURE__*/React.createElement(Reorder, {
     doc: reorder,
     setDoc: setReorder,
     table: "sales",
     stickyTop: headerH,
     flash: flash,
     products: products
-  }), tab === "archive" && !IS_TEAM && archiveView === "trash" && /*#__PURE__*/React.createElement(Trash, {
+  }), tab === "archive" && CAN.catalogEdit && archiveView === "trash" && /*#__PURE__*/React.createElement(Trash, {
     trash: trash,
     onRestore: restoreFromTrash
-  }), tab === "activity" && !IS_TEAM && /*#__PURE__*/React.createElement(Activity, {
+  }), tab === "activity" && CAN.catalog && /*#__PURE__*/React.createElement(Activity, {
     log: activity,
     seenAt: activitySeenAt
   }))))));
@@ -1662,7 +1661,7 @@ function Worklist({
   }, /*#__PURE__*/React.createElement("button", {
     onClick: copyAll,
     style: btnSec
-  }, "Copy all"), /*#__PURE__*/React.createElement("button", {
+  }, "Copy all"), CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
     onClick: fixAll,
     style: btnPri
   }, "Mark all updated"))), broken.length > 0 && /*#__PURE__*/React.createElement("div", {
@@ -1763,7 +1762,7 @@ function Worklist({
         ...numCell,
         color: c.diff > 0 ? "var(--sage)" : "var(--clay)"
       }
-    }, c.diff > 0 ? "+" : "", money(c.diff)), /*#__PURE__*/React.createElement("button", {
+    }, c.diff > 0 ? "+" : "", money(c.diff)), CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
       onClick: () => fixOne(b, c.target),
       style: btnFix
     }, "Mark done")), open && /*#__PURE__*/React.createElement("div", {
@@ -2006,7 +2005,7 @@ function Bundles({
     style: barSearch
   })), /*#__PURE__*/React.createElement(InBar, {
     slot: "actions"
-  }, !IS_TEAM && /*#__PURE__*/React.createElement("button", {
+  }, CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
     onClick: add,
     style: btnPri
   }, "+ New bundle")), /*#__PURE__*/React.createElement("div", {
@@ -2270,7 +2269,7 @@ function Bundles({
         fontSize: 12
       }
     }, open ? "▾" : "▸")), /*#__PURE__*/React.createElement("button", {
-      disabled: IS_TEAM,
+      disabled: !CAN.catalogEdit,
       onClick: () => onDelete(b),
       title: "Delete bundle",
       style: {
@@ -2337,7 +2336,7 @@ function BundleEditor({
     style: lbl
   }, "Name", /*#__PURE__*/React.createElement("input", {
     value: b.name,
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onChange: e => update(b.id, {
       name: e.target.value
     }),
@@ -2346,7 +2345,7 @@ function BundleEditor({
     style: lbl
   }, "Bundle SKU", /*#__PURE__*/React.createElement("input", {
     value: b.sku,
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onChange: e => update(b.id, {
       sku: e.target.value
     }),
@@ -2399,7 +2398,7 @@ function BundleEditor({
       type: "number",
       min: "1",
       value: it.qty,
-      disabled: IS_TEAM,
+      disabled: !CAN.catalogEdit,
       onChange: e => {
         const items = [...b.items];
         items[idx] = {
@@ -2465,7 +2464,7 @@ function BundleEditor({
         color: "var(--muted)"
       }
     }, p && p.active ? money(p.price * it.qty) : "—"), /*#__PURE__*/React.createElement("button", {
-      disabled: IS_TEAM,
+      disabled: !CAN.catalogEdit,
       onClick: () => update(b.id, {
         items: b.items.filter((_, i) => i !== idx)
       }),
@@ -2511,6 +2510,7 @@ function BundleEditor({
   }, /*#__PURE__*/React.createElement("input", {
     type: "number",
     value: b.storedPrice,
+    disabled: !CAN.catalogEdit,
     onFocus: e => {
       liveFocus.current = parseFloat(e.target.value) || 0;
     },
@@ -2561,7 +2561,7 @@ function BundleEditor({
   }, /*#__PURE__*/React.createElement("input", {
     type: "checkbox",
     checked: !!b.giftIncluded,
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onChange: e => update(b.id, {
       giftIncluded: e.target.checked
     }),
@@ -2575,7 +2575,7 @@ function BundleEditor({
       fontWeight: 600,
       fontSize: 13
     }
-  }, "\u2713 In sync (gift price included, ", c.diff < 0 ? "+" : "−", money(Math.abs(c.diff)), " vs item sum)"), !c.missing && c.stale && /*#__PURE__*/React.createElement("button", {
+  }, "\u2713 In sync (gift price included, ", c.diff < 0 ? "+" : "−", money(Math.abs(c.diff)), " vs item sum)"), !c.missing && c.stale && CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
     onClick: () => update(b.id, {
       storedPrice: c.target,
       ...logPatch(b.storedPrice || 0, c.target)
@@ -2594,7 +2594,7 @@ function BundleEditor({
     }
   }, "Note (optional)", /*#__PURE__*/React.createElement("textarea", {
     value: b.note || "",
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onChange: e => update(b.id, {
       note: e.target.value
     }),
@@ -2628,7 +2628,7 @@ function BundleEditor({
       fontWeight: 600
     }
   }, "Skipped \u2014 kept out of \u201CNeeds updating\u201D. Won't be flagged even if the price differs.") : /*#__PURE__*/React.createElement("span", null, "Just one item + a box, or otherwise not worth syncing? Skip it to keep it off the worklist.")), /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: () => onSkip(b, !b.skipped),
     style: {
       ...btnSec,
@@ -2660,7 +2660,7 @@ function BundleEditor({
       fontWeight: 600
     }
   }, "Discontinued \u2014 hidden from the main list and worklist. Find it in the Discontinued tab.") : /*#__PURE__*/React.createElement("span", null, "No longer sold? Mark it discontinued instead of deleting \u2014 keeps it intact, out of your way, and restorable anytime.")), /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: () => update(b.id, {
       active: b.active === false
     }),
@@ -2682,7 +2682,7 @@ function BundleEditor({
       marginTop: 2
     }
   }, /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: () => onPromote(b),
     style: {
       background: "none",
@@ -2696,7 +2696,7 @@ function BundleEditor({
     },
     title: "This isn't a bundle \u2014 move it into the product list"
   }, "Not a bundle \u2192 move to Products"), /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: () => onDelete(b),
     style: {
       background: "none",
@@ -2715,7 +2715,7 @@ function QuickAdd({
   byId,
   onAdd
 }) {
-  if (IS_TEAM) return null;
+  if (!CAN.catalogEdit) return null;
   const [q, setQ] = useState("");
   const [qty, setQty] = useState(1);
   const [hi, setHi] = useState(0);
@@ -3015,7 +3015,7 @@ function Products({
     style: barSearch
   })), /*#__PURE__*/React.createElement(InBar, {
     slot: "actions"
-  }, !IS_TEAM && /*#__PURE__*/React.createElement("button", {
+  }, CAN.catalogEdit && /*#__PURE__*/React.createElement("button", {
     onClick: add,
     style: btnPri
   }, "+ New product")), /*#__PURE__*/React.createElement("div", {
@@ -3140,7 +3140,7 @@ function Products({
       }
     }, /*#__PURE__*/React.createElement("input", {
       value: p.name,
-      disabled: !p.active || IS_TEAM,
+      disabled: !p.active || !CAN.catalogEdit,
       onChange: e => update(p.id, {
         name: e.target.value
       }),
@@ -3153,7 +3153,7 @@ function Products({
       }
     }), /*#__PURE__*/React.createElement("input", {
       value: p.sku,
-      disabled: !p.active || IS_TEAM,
+      disabled: !p.active || !CAN.catalogEdit,
       onChange: e => update(p.id, {
         sku: e.target.value
       }),
@@ -3173,7 +3173,7 @@ function Products({
     }, /*#__PURE__*/React.createElement("input", {
       type: "number",
       value: p.price,
-      disabled: !p.active,
+      disabled: !p.active || !CAN.catalogEdit,
       onFocus: e => {
         priceFocus.current = {
           id: p.id,
@@ -3249,7 +3249,7 @@ function Products({
         color: "var(--muted)"
       }
     }, "\u2014"), /*#__PURE__*/React.createElement("button", {
-      disabled: IS_TEAM,
+      disabled: !CAN.catalogEdit,
       onClick: () => update(p.id, {
         active: !p.active
       }),
@@ -3264,7 +3264,7 @@ function Products({
         cursor: "pointer"
       }
     }, p.active ? "Active" : "Inactive"), /*#__PURE__*/React.createElement("button", {
-      disabled: IS_TEAM,
+      disabled: !CAN.catalogEdit,
       onClick: () => onDelete(p),
       style: xBtn
     }, "\u2715")), isOpen && used.length > 0 && /*#__PURE__*/React.createElement("div", {
@@ -3772,11 +3772,11 @@ function Discontinued({
       gap: 8
     }
   }, /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: onRestore,
     style: btnSec
   }, "Restore"), /*#__PURE__*/React.createElement("button", {
-    disabled: IS_TEAM,
+    disabled: !CAN.catalogEdit,
     onClick: onDelete,
     style: {
       ...btnSec,
@@ -3865,7 +3865,7 @@ function Reorder({
   // pieces sold per Zoho item (admin only), shown beside "still short"
   const [salesById, setSalesById] = useState(null);
   useEffect(() => {
-    if (IS_TEAM || table !== "reorder") return;
+    if (!CAN.sales || table !== "reorder") return;
     fetch("/api/sales?rows=1").then(r => r.ok ? r.json() : null)
     // empty or half-loaded sales would read as "sold nothing", so wait for all of it
     .then(d => d && d.rows && d.rows.length && (d.yearComplete ?? !d.pending) && setSalesById(new Map(d.rows.map(x => [x.id, x])))).catch(() => {});
@@ -4098,7 +4098,7 @@ function Reorder({
     value: v
   }, v, " (", n, ")")))), /*#__PURE__*/React.createElement(InBar, {
     slot: "actions"
-  }, table !== "sales" && /*#__PURE__*/React.createElement("button", {
+  }, table !== "sales" && CAN.zohoEdit && /*#__PURE__*/React.createElement("button", {
     onClick: refresh,
     disabled: refreshing || coolingDown,
     title: coolingDown ? `Updated ${timeAgo(doc.lastSyncAt)}. The button can be used once every 2h — available again in ${fmtLeft(cooldownLeft)}. It also refreshes on its own every 8h.` : "Pull the latest stock, reorder levels and open POs from Zoho. Your dates and notes are kept.",
@@ -4259,6 +4259,23 @@ function ExpectedDateCell({
     }
   };
   const d = value ? describeDate(value) : null;
+  if (!CAN.zohoEdit) return d ? /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 600,
+      fontSize: 14,
+      color: d.late ? "var(--clay)" : "var(--ink)"
+    }
+  }, d.label), /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 11.5,
+      color: d.late ? "var(--clay)" : "var(--muted)"
+    }
+  }, d.rel)) : /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 14,
+      color: "var(--muted)"
+    }
+  }, "\u2014");
   return /*#__PURE__*/React.createElement("div", {
     style: {
       position: "relative",
@@ -5939,6 +5956,12 @@ function QtyCell({
     if (clean === (value == null ? "" : String(value))) return;
     onSave(clean === "" ? "" : Math.max(0, Math.floor(Number(clean)) || 0));
   };
+  if (!CAN.zohoEdit) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...midCell,
+      color: value ? "var(--ink)" : "var(--muted)"
+    }
+  }, value || "—");
   return /*#__PURE__*/React.createElement("input", {
     className: "cellEdit",
     inputMode: "numeric",
@@ -5974,6 +5997,15 @@ function NotesCell({
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [draft]);
+  if (!CAN.zohoEdit) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontSize: 13,
+      lineHeight: 1.4,
+      padding: "5px 8px",
+      whiteSpace: "pre-wrap",
+      color: value ? "var(--ink)" : "var(--muted)"
+    }
+  }, value || "—");
   return /*#__PURE__*/React.createElement("textarea", {
     ref: ref,
     className: "cellEdit",
@@ -6214,7 +6246,7 @@ function Activity({
       fontWeight: 600,
       color: "var(--ink)"
     }
-  }, mine(a) ? "You (this browser)" : a.by === "team" ? "Team page" : "Admin"), new Date(a.at).toLocaleDateString(), " ", new Date(a.at).toLocaleTimeString([], {
+  }, a.who ? a.who + (mine(a) ? " (you)" : "") : mine(a) ? "You (this browser)" : a.by === "team" ? "Team page" : "Admin"), new Date(a.at).toLocaleDateString(), " ", new Date(a.at).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit"
   }))))));

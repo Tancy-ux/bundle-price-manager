@@ -1,4 +1,4 @@
-// Admin sign-out: clears the session cookie.
+// Sign-out: clears the session cookie.
 import { clearedCookie } from "../lib/auth.js";
 
 export default function handler(req, res) {

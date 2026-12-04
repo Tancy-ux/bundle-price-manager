@@ -1,11 +1,11 @@
 const { useState, useEffect, useMemo, useRef } = React;
 
-// the no-password view (/inventory): no Trash or Shopify pushes, and only prices
-// can be edited in the catalog. This only tidies the screen; middleware.js and
-// lib/teamRules.js enforce the limits.
-const IS_TEAM = window.APP_VIEW === "team";
-// the Sales page is hidden from the sidebar for now; set to true to bring it back
-const SHOW_SALES = false;
+// what the signed-in person may do (lib/auth.js ROLES), from /api/data's `me`
+// on first load. Everything until then, and locally, where there's no sign-in.
+// This only tidies the screen; middleware.js enforces it.
+// catalog: see products, bundles, prices, Activity; catalogEdit: change them,
+// and Trash, Sync, Shopify pushes; sales: the Sales page and Sold column
+const CAN = { catalog: true, catalogEdit: true, zoho: true, zohoEdit: true, sales: true };
 
 const money = (n) =>
   isNaN(n) || n == null
@@ -123,7 +123,7 @@ async function apiPutDiff(diff) {
     headers: {
       "Content-Type": "application/json",
       "X-Client-Id": CLIENT_ID,
-      ...(IS_TEAM ? {} : { "X-App-View": "admin" }),
+      ...(!CAN.catalogEdit ? {} : { "X-App-View": "admin" }),
     },
     body: JSON.stringify(diff),
   });
@@ -207,6 +207,15 @@ function App() {
   useEffect(() => {
     (async () => {
       const d = await apiGet();
+      if (d.me) {
+        const perms = d.me.perms || [];
+        CAN.catalog = perms.includes("catalog");
+        CAN.catalogEdit = perms.includes("catalog-edit");
+        CAN.zoho = perms.includes("zoho");
+        CAN.zohoEdit = perms.includes("zoho-edit");
+        CAN.sales = perms.includes("sales");
+        if (!CAN.catalog) setTab("zoho");
+      }
       const initial = {
         products: d.products || [],
         bundles: d.bundles || [],
@@ -266,14 +275,10 @@ function App() {
       if (!saveInFlightRef.current) setSaving(false);
       return;
     }
-    if (IS_TEAM) {
-      // the price this tab last saw, so the server can refuse a change made on
-      // top of a price someone else has since changed
-      const seen = (list, field) => new Map(list.map((x) => [x.id, x[field] || 0]));
-      const productWas = seen(baseline.products, "price");
-      const bundleWas = seen(baseline.bundles, "storedPrice");
-      productsDiff.upserts = productsDiff.upserts.map((u) => ({ ...u, _was: productWas.get(u.id) }));
-      bundlesDiff.upserts = bundlesDiff.upserts.map((u) => ({ ...u, _was: bundleWas.get(u.id) }));
+    // view-only: nothing to send (the server would refuse it anyway)
+    if (!CAN.catalogEdit) {
+      setSaving(false);
+      return;
     }
     let cancel = false;
     // wait for a pause in typing, so one edit is one save (and one history
@@ -734,6 +739,9 @@ function App() {
     (a) => a.at > activitySeenAt && !(CLIENT_ID && a.client === CLIENT_ID),
   ).length;
   const openTab = (k) => {
+    if (!CAN.catalog && k !== "zoho") return;
+    if (k === "sales" && !CAN.sales) return;
+    if (k === "activity" && !CAN.catalog) return;
     setTab(k);
     if (k === "products") setProductJumpQuery("");
     if (k === "todo" || k === "bundles") setBundleJumpTarget(null);
@@ -747,23 +755,33 @@ function App() {
       <Sidebar
         tab={tab}
         onTab={openTab}
-        groups={[
-          ["Inventory", [["zoho"], ...(IS_TEAM || !SHOW_SALES ? [] : [["sales"]])]],
-          ["Catalog", [["products"], ["bundles"]]],
-          ["Upkeep", [["todo", staleList.length + oosList.length, true], ["archive"]]],
-        ]}
+        groups={
+          CAN.catalog
+            ? [
+                ["Inventory", [["zoho"], ...(CAN.sales ? [["sales"]] : [])]],
+                ["Catalog", [["products"], ["bundles"]]],
+                ["Upkeep", [["todo", staleList.length, true], ["archive"]]],
+              ]
+            : [["Inventory", [["zoho"]]]]
+        }
       >
+        {CAN.catalog && (<>
         <div className="sbStats">
           <b>{products.length}</b> products · <b>{bundles.length}</b> bundles
-          <div className={saving ? "busy" : "ok"}>
-            {saving ? "saving…" : "saved ✓"}
-          </div>
+          {CAN.catalogEdit ? (
+            <div className={saving ? "busy" : "ok"}>
+              {saving ? "saving…" : "saved ✓"}
+            </div>
+          ) : (
+            <div>view only</div>
+          )}
           <div>
             stock{" "}
             {stockUpdatedAt ? `synced ${timeAgo(stockUpdatedAt)}` : "never synced"}
           </div>
         </div>
         <div className="sbRow">
+        {CAN.catalogEdit && (
         <button
           className="sbSync"
           onClick={syncNow}
@@ -786,34 +804,22 @@ function App() {
                 : "Sync with Shopify"}
           </span>
         </button>
+        )}
         {/* the change log: a quiet icon, with a small dot when others have
             changed something since this browser last looked */}
-        {!IS_TEAM && (
-          <button
-            className={`sbAct${tab === "activity" ? " on" : ""}${newActivity ? " dot" : ""}`}
-            onClick={() => openTab("activity")}
-            title={newActivity ? `Activity: ${newActivity} new` : "Activity"}
-            aria-label="Activity"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              {NAV_ICONS.activity}
-            </svg>
-          </button>
-        )}
+        <button
+          className={`sbAct${tab === "activity" ? " on" : ""}${newActivity ? " dot" : ""}`}
+          onClick={() => openTab("activity")}
+          title={newActivity ? `Activity: ${newActivity} new` : "Activity"}
+          aria-label="Activity"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            {NAV_ICONS.activity}
+          </svg>
+        </button>
         </div>
-        {IS_TEAM && (
-          <button
-            className="sbSync"
-            title="Admin sign in"
-            onClick={() => location.assign("/login")}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M14 4h5v16h-5M4 12h11M11 8l4 4-4 4" />
-            </svg>
-            <span>Admin sign in</span>
-          </button>
-        )}
-        {!IS_TEAM && location.protocol === "https:" && (
+        </>)}
+        {location.protocol === "https:" && (
           <button
             className="sbSync"
             title="Sign out"
@@ -948,7 +954,7 @@ function App() {
             onDelete={deleteBundle}
             onPromote={promoteToProduct}
             onSkip={skipBundle}
-            pushPrice={IS_TEAM ? null : pushPriceToShopify}
+            pushPrice={!CAN.catalogEdit ? null : pushPriceToShopify}
             onJumpToProduct={jumpToProduct}
             initialOpenBundle={bundleJumpTarget}
           />
@@ -964,7 +970,7 @@ function App() {
             onPromote={promoteToProduct}
             onSkip={skipBundle}
             stickyTop={headerH}
-            pushPrice={IS_TEAM ? null : pushPriceToShopify}
+            pushPrice={!CAN.catalogEdit ? null : pushPriceToShopify}
             onJumpToProduct={jumpToProduct}
             initialOpenBundle={bundleJumpTarget}
           />
@@ -977,7 +983,7 @@ function App() {
             onDelete={deleteProduct}
             flash={flash}
             stickyTop={headerH}
-            pushPrice={IS_TEAM ? null : pushPriceToShopify}
+            pushPrice={!CAN.catalogEdit ? null : pushPriceToShopify}
             initialQuery={productJumpQuery}
             onJumpToBundle={jumpToBundle}
           />
@@ -993,12 +999,12 @@ function App() {
             onDelete={deleteBundle}
             onPromote={promoteToProduct}
             onSkip={skipBundle}
-            pushPrice={IS_TEAM ? null : pushPriceToShopify}
+            pushPrice={!CAN.catalogEdit ? null : pushPriceToShopify}
             onJumpToProduct={jumpToProduct}
             onExport={exportOOS}
           />
         )}
-        {tab === "archive" && !IS_TEAM && (
+        {tab === "archive" && CAN.catalogEdit && (
           <PageSwitch
             value={archiveView}
             onChange={setArchiveView}
@@ -1008,7 +1014,7 @@ function App() {
             ]}
           />
         )}
-        {tab === "archive" && (IS_TEAM || archiveView === "discontinued") && (
+        {tab === "archive" && (!CAN.catalogEdit || archiveView === "discontinued") && (
           <Discontinued
             products={products}
             setProducts={setProducts}
@@ -1039,7 +1045,7 @@ function App() {
             />
           </>
         )}
-        {tab === "sales" && !IS_TEAM && (
+        {tab === "sales" && CAN.sales && (
           <Reorder
             doc={reorder}
             setDoc={setReorder}
@@ -1049,13 +1055,13 @@ function App() {
             products={products}
           />
         )}
-        {tab === "archive" && !IS_TEAM && archiveView === "trash" && (
+        {tab === "archive" && CAN.catalogEdit && archiveView === "trash" && (
           <Trash
             trash={trash}
             onRestore={restoreFromTrash}
           />
         )}
-        {tab === "activity" && !IS_TEAM && (
+        {tab === "activity" && CAN.catalog && (
           <Activity log={activity} seenAt={activitySeenAt} />
         )}
       </div>
@@ -1827,9 +1833,11 @@ function Worklist({
           <button onClick={copyAll} style={btnSec}>
             Copy all
           </button>
-          <button onClick={fixAll} style={btnPri}>
-            Mark all updated
-          </button>
+          {CAN.catalogEdit && (
+            <button onClick={fixAll} style={btnPri}>
+              Mark all updated
+            </button>
+          )}
         </div>
       </div>
       {broken.length > 0 && (
@@ -1934,9 +1942,11 @@ function Worklist({
                   {c.diff > 0 ? "+" : ""}
                   {money(c.diff)}
                 </span>
-                <button onClick={() => fixOne(b, c.target)} style={btnFix}>
-                  Mark done
-                </button>
+                {CAN.catalogEdit && (
+                  <button onClick={() => fixOne(b, c.target)} style={btnFix}>
+                    Mark done
+                  </button>
+                )}
               </div>
               {open && (
                 <div
@@ -2238,7 +2248,7 @@ function Bundles({
           />
         </InBar>
         <InBar slot="actions">
-          {!IS_TEAM && (
+          {CAN.catalogEdit && (
             <button onClick={add} style={btnPri}>
               + New bundle
             </button>
@@ -2565,7 +2575,7 @@ function Bundles({
                   </span>
                 </button>
                 <button
-                  disabled={IS_TEAM}
+                  disabled={!CAN.catalogEdit}
                   onClick={() => onDelete(b)}
                   title="Delete bundle"
                   style={{ ...xBtn, marginRight: 10, flexShrink: 0 }}
@@ -2635,7 +2645,7 @@ function BundleEditor({
           Name
           <input
             value={b.name}
-            disabled={IS_TEAM}
+            disabled={!CAN.catalogEdit}
             onChange={(e) => update(b.id, { name: e.target.value })}
             style={inp}
           />
@@ -2644,7 +2654,7 @@ function BundleEditor({
           Bundle SKU
           <input
             value={b.sku}
-            disabled={IS_TEAM}
+            disabled={!CAN.catalogEdit}
             onChange={(e) => update(b.id, { sku: e.target.value })}
             style={inp}
           />
@@ -2694,7 +2704,7 @@ function BundleEditor({
                 type="number"
                 min="1"
                 value={it.qty}
-                disabled={IS_TEAM}
+                disabled={!CAN.catalogEdit}
                 onChange={(e) => {
                   const items = [...b.items];
                   items[idx] = {
@@ -2781,7 +2791,7 @@ function BundleEditor({
                 {p && p.active ? money(p.price * it.qty) : "—"}
               </span>
               <button
-                disabled={IS_TEAM}
+                disabled={!CAN.catalogEdit}
                 onClick={() =>
                   update(b.id, { items: b.items.filter((_, i) => i !== idx) })
                 }
@@ -2825,6 +2835,7 @@ function BundleEditor({
             <input
               type="number"
               value={b.storedPrice}
+              disabled={!CAN.catalogEdit}
               onFocus={(e) => {
                 liveFocus.current = parseFloat(e.target.value) || 0;
               }}
@@ -2883,7 +2894,7 @@ function BundleEditor({
             <input
               type="checkbox"
               checked={!!b.giftIncluded}
-              disabled={IS_TEAM}
+              disabled={!CAN.catalogEdit}
               onChange={(e) => update(b.id, { giftIncluded: e.target.checked })}
               style={{ marginTop: 2, cursor: "pointer" }}
             />
@@ -2899,7 +2910,7 @@ function BundleEditor({
             {money(Math.abs(c.diff))} vs item sum)
           </span>
         )}
-        {!c.missing && c.stale && (
+        {!c.missing && c.stale && CAN.catalogEdit && (
           <button
             onClick={() =>
               update(b.id, {
@@ -2922,7 +2933,7 @@ function BundleEditor({
         Note (optional)
         <textarea
           value={b.note || ""}
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onChange={(e) => update(b.id, { note: e.target.value })}
           placeholder="e.g. includes gift box (+₹150) · seasonal pricing · anything worth remembering"
           rows={2}
@@ -2959,7 +2970,7 @@ function BundleEditor({
           )}
         </div>
         <button
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onClick={() => onSkip(b, !b.skipped)}
           style={{
             ...btnSec,
@@ -2997,7 +3008,7 @@ function BundleEditor({
           )}
         </div>
         <button
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onClick={() => update(b.id, { active: b.active === false })}
           style={{
             ...btnSec,
@@ -3021,7 +3032,7 @@ function BundleEditor({
         }}
       >
         <button
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onClick={() => onPromote(b)}
           style={{
             background: "none",
@@ -3038,7 +3049,7 @@ function BundleEditor({
           Not a bundle → move to Products
         </button>
         <button
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onClick={() => onDelete(b)}
           style={{
             background: "none",
@@ -3059,7 +3070,7 @@ function BundleEditor({
 }
 
 function QuickAdd({ products, byId, onAdd }) {
-  if (IS_TEAM) return null;
+  if (!CAN.catalogEdit) return null;
   const [q, setQ] = useState("");
   const [qty, setQty] = useState(1);
   const [hi, setHi] = useState(0);
@@ -3399,7 +3410,7 @@ function Products({
           />
         </InBar>
         <InBar slot="actions">
-          {!IS_TEAM && (
+          {CAN.catalogEdit && (
             <button onClick={add} style={btnPri}>
               + New product
             </button>
@@ -3571,7 +3582,7 @@ function Products({
               >
                 <input
                   value={p.name}
-                  disabled={!p.active || IS_TEAM}
+                  disabled={!p.active || !CAN.catalogEdit}
                   onChange={(e) => update(p.id, { name: e.target.value })}
                   style={{
                     border: "none",
@@ -3583,7 +3594,7 @@ function Products({
                 />
                 <input
                   value={p.sku}
-                  disabled={!p.active || IS_TEAM}
+                  disabled={!p.active || !CAN.catalogEdit}
                   onChange={(e) => update(p.id, { sku: e.target.value })}
                   style={{
                     border: "1px solid var(--line)",
@@ -3597,7 +3608,7 @@ function Products({
                   <input
                     type="number"
                     value={p.price}
-                    disabled={!p.active}
+                    disabled={!p.active || !CAN.catalogEdit}
                     onFocus={(e) => {
                       priceFocus.current = {
                         id: p.id,
@@ -3701,7 +3712,7 @@ function Products({
                   </span>
                 )}
                 <button
-                  disabled={IS_TEAM}
+                  disabled={!CAN.catalogEdit}
                   onClick={() => update(p.id, { active: !p.active })}
                   style={{
                     border: `1px solid ${p.active ? "var(--sage)" : "var(--line)"}`,
@@ -3716,7 +3727,7 @@ function Products({
                 >
                   {p.active ? "Active" : "Inactive"}
                 </button>
-                <button disabled={IS_TEAM} onClick={() => onDelete(p)} style={xBtn}>
+                <button disabled={!CAN.catalogEdit} onClick={() => onDelete(p)} style={xBtn}>
                   ✕
                 </button>
               </div>
@@ -4323,11 +4334,11 @@ function Discontinued({
         <div style={{ fontSize: 11.5, color: "var(--muted)" }}>{sub}</div>
       </div>
       <div style={{ display: "flex", gap: 8 }}>
-        <button disabled={IS_TEAM} onClick={onRestore} style={btnSec}>
+        <button disabled={!CAN.catalogEdit} onClick={onRestore} style={btnSec}>
           Restore
         </button>
         <button
-          disabled={IS_TEAM}
+          disabled={!CAN.catalogEdit}
           onClick={onDelete}
           style={{
             ...btnSec,
@@ -4440,7 +4451,7 @@ function Reorder({ doc, setDoc, stickyTop, flash, products, table }) {
   // pieces sold per Zoho item (admin only), shown beside "still short"
   const [salesById, setSalesById] = useState(null);
   useEffect(() => {
-    if (IS_TEAM || table !== "reorder") return;
+    if (!CAN.sales || table !== "reorder") return;
     fetch("/api/sales?rows=1")
       .then((r) => (r.ok ? r.json() : null))
       // empty or half-loaded sales would read as "sold nothing", so wait for all of it
@@ -4684,7 +4695,7 @@ function Reorder({ doc, setDoc, stickyTop, flash, products, table }) {
         )}
       </InBar>
       <InBar slot="actions">
-        {table !== "sales" && (
+        {table !== "sales" && CAN.zohoEdit && (
         <button
           onClick={refresh}
           disabled={refreshing || coolingDown}
@@ -4931,6 +4942,15 @@ function ExpectedDateCell({ value, onChange }) {
     }
   };
   const d = value ? describeDate(value) : null;
+  if (!CAN.zohoEdit)
+    return d ? (
+      <div>
+        <div style={{ fontWeight: 600, fontSize: 14, color: d.late ? "var(--clay)" : "var(--ink)" }}>{d.label}</div>
+        <div style={{ fontSize: 11.5, color: d.late ? "var(--clay)" : "var(--muted)" }}>{d.rel}</div>
+      </div>
+    ) : (
+      <div style={{ fontSize: 14, color: "var(--muted)" }}>—</div>
+    );
   return (
     <div
       style={{
@@ -6427,6 +6447,8 @@ function QtyCell({ value, onSave }) {
     if (clean === (value == null ? "" : String(value))) return;
     onSave(clean === "" ? "" : Math.max(0, Math.floor(Number(clean)) || 0));
   };
+  if (!CAN.zohoEdit)
+    return <div style={{ ...midCell, color: value ? "var(--ink)" : "var(--muted)" }}>{value || "—"}</div>;
   return (
     <input
       className="cellEdit"
@@ -6461,6 +6483,12 @@ function NotesCell({ value, onSave }) {
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [draft]);
+  if (!CAN.zohoEdit)
+    return (
+      <div style={{ fontSize: 13, lineHeight: 1.4, padding: "5px 8px", whiteSpace: "pre-wrap", color: value ? "var(--ink)" : "var(--muted)" }}>
+        {value || "—"}
+      </div>
+    );
   return (
     <textarea
       ref={ref}
@@ -6708,7 +6736,13 @@ function Activity({ log, seenAt }) {
                 }}
               >
                 <div style={{ fontWeight: 600, color: "var(--ink)" }}>
-                  {mine(a) ? "You (this browser)" : a.by === "team" ? "Team page" : "Admin"}
+                  {a.who
+                    ? a.who + (mine(a) ? " (you)" : "")
+                    : mine(a)
+                      ? "You (this browser)"
+                      : a.by === "team"
+                        ? "Team page"
+                        : "Admin"}
                 </div>
                 {new Date(a.at).toLocaleDateString()}{" "}
                 {new Date(a.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
