@@ -5398,13 +5398,17 @@ function WarehouseStock({
       setSortDir(col === "name" ? "asc" : "desc");
     }
   };
-  const th = (label, col, title) => /*#__PURE__*/React.createElement("div", {
+  // wrap: a location's name may take two lines rather than run into the next
+  const th = (label, col, title, wrap) => /*#__PURE__*/React.createElement("div", {
     onClick: () => toggleSort(col),
     title: title || (col === "name" ? "Sort A–Z" : "Click to sort — highest first, again for lowest"),
     style: {
       ...(col === "name" ? whStickyName : null),
       textAlign: col === "name" ? "left" : "center",
-      whiteSpace: "nowrap",
+      whiteSpace: wrap ? "normal" : "nowrap",
+      overflowWrap: "anywhere",
+      lineHeight: 1.35,
+      alignSelf: "end",
       cursor: "pointer",
       userSelect: "none"
     }
@@ -5494,7 +5498,7 @@ function WarehouseStock({
       }
     }, th("Name", "name"), whs.map(w => /*#__PURE__*/React.createElement(React.Fragment, {
       key: w.id
-    }, th(w.name, `wh:${w.id}`, "On hand here, with committed (on sales orders, not shipped yet) under it — click to sort"))), th("In transit", "transit", "On a transfer between your locations, not received yet — click a TO to see it — click to sort"), th("Incoming", "incoming", "Still to come on open purchase orders — click a PO to see it — click to sort"), th("On hand", "onHand"), th("Committed", "committed"), th("Available", "available"))), !shown.length && /*#__PURE__*/React.createElement("div", {
+    }, th(locName(w.name), `wh:${w.id}`, `${locName(w.name)}: on hand here, with committed (on sales orders, not shipped yet) under it — click to sort`, true))), th("In transit", "transit", "On a transfer between your locations, not received yet — click a TO to see it — click to sort"), th("Incoming", "incoming", "Still to come on open purchase orders — click a PO to see it — click to sort"), th("On hand", "onHand"), th("Committed", "committed"), th("Available", "available"))), !shown.length && /*#__PURE__*/React.createElement("div", {
       style: {
         padding: "30px 16px",
         textAlign: "center",
@@ -5534,6 +5538,9 @@ function WarehouseStock({
 }
 
 // a transfer order's route, short enough for a table cell: "Aaj → Ware"
+// Zoho names every location "… (Warehouse)"; the tables only need the name
+// (lib/zohoReorder.js drops it too, this covers data from before that)
+const locName = s => String(s || "").replace(/\s*\((warehouse|location)\)\s*$/i, "");
 const shortRoute = to => `${to.from.split(" ")[0]} → ${to.to.split(" ")[0]}`;
 
 // one open PO or in-transit TO, opened from a warehouse table's Incoming /
@@ -5621,19 +5628,19 @@ function DocPanel({
       fontSize: 14,
       fontWeight: 600
     }
-  }, doc.from, /*#__PURE__*/React.createElement("span", {
+  }, locName(doc.from), /*#__PURE__*/React.createElement("span", {
     "aria-hidden": "true",
     style: {
       color: "var(--plum)"
     }
-  }, "\u2192"), doc.to), /*#__PURE__*/React.createElement("div", {
+  }, "\u2192"), locName(doc.to)), /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13.5,
       color: "var(--muted)",
       lineHeight: 1.5,
       marginTop: 8
     }
-  }, doc.date ? `Sent ${describeDate(doc.date).label} · on the way ${sentDays <= 0 ? "since today" : `${sentDays} day${sentDays === 1 ? "" : "s"}`}` : "No date", " · ", "left ", doc.from, "'s stock, not received yet")) : /*#__PURE__*/React.createElement("div", {
+  }, doc.date ? `Sent ${describeDate(doc.date).label} · on the way ${sentDays <= 0 ? "since today" : `${sentDays} day${sentDays === 1 ? "" : "s"}`}` : "No date", " · ", "left ", locName(doc.from), "'s stock, not received yet")) : /*#__PURE__*/React.createElement("div", {
     style: {
       fontSize: 13.5,
       color: "var(--muted)",
@@ -5844,7 +5851,7 @@ const WarehouseRow = React.memo(function WarehouseRow({
   }, dash(r.transit)), toIds.slice(0, 2).map(id => /*#__PURE__*/React.createElement("button", {
     key: id,
     onClick: () => onDoc("to", id, r.id),
-    title: `See everything on this transfer: ${tos[id].from} → ${tos[id].to}`,
+    title: `See everything on this transfer: ${locName(tos[id].from)} → ${locName(tos[id].to)}`,
     style: {
       ...cellLink,
       padding: 0,
