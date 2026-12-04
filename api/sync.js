@@ -74,7 +74,7 @@ export default async function handler(req, res) {
     merged.updatedAt = new Date().toISOString();
     await redis.set(KEY, merged);
 
-    // only people with the catalog permission reach this (see middleware.js)
+    // only people with the catalog-edit permission reach this (see middleware.js)
     return res.status(200).json({ ok: true, summary, data: merged });
   } catch (e) {
     console.error("sync error:", e);

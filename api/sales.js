@@ -1,5 +1,5 @@
 // Sales per item for the Sales table, written by scripts/zoho-sales.js.
-// Needs the catalog permission (see middleware.js).
+// Needs the sales permission (see middleware.js).
 
 import { Redis } from "@upstash/redis";
 import { SALES_KEY } from "../lib/zohoSales.js";

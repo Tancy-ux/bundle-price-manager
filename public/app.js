@@ -2710,12 +2710,15 @@ function BundleEditor({
     }
   }, "Delete bundle")));
 }
-function QuickAdd({
+
+// view-only people get nothing; a separate component so the check never sits
+// before the form's hooks
+const QuickAdd = props => CAN.catalogEdit ? /*#__PURE__*/React.createElement(QuickAddForm, props) : null;
+function QuickAddForm({
   products,
   byId,
   onAdd
 }) {
-  if (!CAN.catalogEdit) return null;
   const [q, setQ] = useState("");
   const [qty, setQty] = useState(1);
   const [hi, setHi] = useState(0);
