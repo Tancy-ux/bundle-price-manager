@@ -954,7 +954,7 @@ function App() {
 }
 
 // the Stock page's tables, picked with the switch at its top
-const ZOHO_TABLES = [["items", "Items by warehouse"], ["composites", "Composite items"], ["marble", "Marble Atelier"], ["ceramitec", "Ceramitec bundles"], ["reorder", "Reorder list"]];
+const ZOHO_TABLES = [["items", "Items by location"], ["composites", "Composite items"], ["marble", "Marble Atelier"], ["ceramitec", "Ceramitec bundles"], ["reorder", "Reorder list"]];
 
 // picks what a page shows. Underlined tabs, so it doesn't read as one more
 // row of filter pills (same look on every page)
@@ -5402,7 +5402,7 @@ function WarehouseStock({
       }
     }, headerWith(/*#__PURE__*/React.createElement("div", {
       style: whTiles
-    }, [["all", "All items", "Every row in this table", "var(--ink)"], ["oos", "Out of stock", "Nothing left to sell", "var(--clay)"], ["below", "Below reorder", "On hand under the reorder point", "var(--amber)"], ["short", "Still short", "Even after open POs", "var(--clay)"], ["committed", "Has committed", "On sales orders, not shipped", "var(--amber)"], ["transit", "In transit", "On a transfer between warehouses", "var(--plum)"]].map(([k, label, hint, color]) => /*#__PURE__*/React.createElement("button", {
+    }, [["all", "All items", "Every row in this table", "var(--ink)"], ["oos", "Out of stock", "Nothing left to sell", "var(--clay)"], ["below", "Below reorder", "On hand under the reorder point", "var(--amber)"], ["short", "Still short", "Even after open POs", "var(--clay)"], ["committed", "Has committed", "On sales orders, not shipped", "var(--amber)"], ["transit", "In transit", "On a transfer between locations", "var(--plum)"]].map(([k, label, hint, color]) => /*#__PURE__*/React.createElement("button", {
       key: k,
       onClick: () => setFilter(k),
       "aria-pressed": filter === k,
@@ -5453,14 +5453,14 @@ function WarehouseStock({
       }
     }, /*#__PURE__*/React.createElement("div", {
       style: whStickyName
-    }), group("Stock by warehouse", whs.length, "var(--muted)", "var(--line)"), group("On the way", 2, "var(--muted)", "var(--line)"), group("Totals", 3, "var(--sage)", "var(--sageDim)")), /*#__PURE__*/React.createElement("div", {
+    }), group("Stock by location", whs.length, "var(--muted)", "var(--line)"), group("On the way", 2, "var(--muted)", "var(--line)"), group("Totals", 3, "var(--sage)", "var(--sageDim)")), /*#__PURE__*/React.createElement("div", {
       style: {
         ...grid,
         padding: "10px 16px"
       }
     }, th("Name", "name"), whs.map(w => /*#__PURE__*/React.createElement(React.Fragment, {
       key: w.id
-    }, th(w.name, `wh:${w.id}`, "On hand here, with committed (on sales orders, not shipped yet) under it — click to sort"))), th("In transit", "transit", "On a transfer between your warehouses, not received yet — click a TO to see it — click to sort"), th("Incoming", "incoming", "Still to come on open purchase orders — click a PO to see it — click to sort"), th("On hand", "onHand"), th("Committed", "committed"), th("Available", "available"))), !shown.length && /*#__PURE__*/React.createElement("div", {
+    }, th(w.name, `wh:${w.id}`, "On hand here, with committed (on sales orders, not shipped yet) under it — click to sort"))), th("In transit", "transit", "On a transfer between your locations, not received yet — click a TO to see it — click to sort"), th("Incoming", "incoming", "Still to come on open purchase orders — click a PO to see it — click to sort"), th("On hand", "onHand"), th("Committed", "committed"), th("Available", "available"))), !shown.length && /*#__PURE__*/React.createElement("div", {
       style: {
         padding: "30px 16px",
         textAlign: "center",
@@ -5489,7 +5489,7 @@ function WarehouseStock({
         ...note,
         marginTop: 10
       }
-    }, kind === "items" ? "Zoho items whose SKU is live on Shopify (active in this catalog), apart from the Marble Atelier line. " : kind === "marble" ? "The Marble Atelier line (Claude, Horizon, Arc, Pivot marble and Pivot vases) — live-on-Shopify items plus any composites. " : "Every active composite item in Zoho, apart from the Marble Atelier line. ", "Each warehouse shows stock on hand, with committed (on sales orders, not shipped yet) under it; a dash means zero. In transit is on a transfer between warehouses, not received yet; incoming is still to come on open POs (click a TO or PO number to see the whole order", ws.transferError ? " — TO links didn't load on the last refresh" : "", "). Under available: how short of the reorder point an item is after incoming, or \u2713 when POs cover it. On hand, committed and available match Zoho's Accounting Stock, leaving out inactive warehouses (Studio, Design Office). Out of stock = nothing available. Updated with every Zoho refresh", ws.syncedAt ? ` · last ${timeAgo(ws.syncedAt)}` : "", "."), openDoc && /*#__PURE__*/React.createElement(DocPanel, {
+    }, kind === "items" ? "Zoho items whose SKU is live on Shopify (active in this catalog), apart from the Marble Atelier line. " : kind === "marble" ? "The Marble Atelier line (Claude, Horizon, Arc, Pivot marble and Pivot vases) — live-on-Shopify items plus any composites. " : "Every active composite item in Zoho, apart from the Marble Atelier line. ", "Each location shows stock on hand, with committed (on sales orders, not shipped yet) under it; a dash means zero. In transit is on a transfer between locations, not received yet; incoming is still to come on open POs (click a TO or PO number to see the whole order", ws.transferError ? " — TO links didn't load on the last refresh" : "", "). Under available: how short of the reorder point an item is after incoming, or \u2713 when POs cover it. On hand, committed and available match Zoho's Accounting Stock, leaving out inactive locations (Head Office, Mumbai). Out of stock = nothing available. Updated with every Zoho refresh", ws.syncedAt ? ` · last ${timeAgo(ws.syncedAt)}` : "", "."), openDoc && /*#__PURE__*/React.createElement(DocPanel, {
       ws: ws,
       kind: openDoc.kind,
       doc: ((openDoc.kind === "to" ? ws.tos : ws.pos) || {})[openDoc.id],

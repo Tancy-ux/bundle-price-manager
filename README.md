@@ -295,11 +295,11 @@ same list as Zoho's *Vendor → Order Now* screen.
 - Stored under its own Redis key `bundle-manager:reorder` (locally
   `data/reorder.json`), never mixed into the catalog document.
 
-**Items by warehouse / Composite items:** two more views in the same tab, with
-stock on hand and committed per active Zoho warehouse, in transit (on a
-transfer, not received yet), then on hand / committed / available matching
-Zoho's **Accounting Stock** box — minus the few leftover units sitting in
-inactive warehouses (Studio, Design Office), which are left out. Items is cut
+**Items by location / Composite items:** two more views in the same tab, with
+stock on hand and committed per active Zoho location that holds stock, in
+transit (on a transfer, not received yet), then on hand / committed /
+available matching Zoho's **Accounting Stock** box — minus anything sitting in
+inactive locations (Head Office, Mumbai), which are left out. Items is cut
 down to SKUs active in this catalog (i.e. live on Shopify); Composite items is
 every active composite in Zoho. Both are pulled with the same refresh.
 
@@ -323,10 +323,15 @@ Needs, in `.env`, the Vercel project's Environment Variables, and the GitHub
 repository secrets: `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`,
 `ZOHO_REFRESH_TOKEN`, `ZOHO_ORG_ID` (a Zoho **Self Client** at
 api-console.zoho.in with read-only scopes
-`ZohoInventory.items.READ,ZohoInventory.purchaseorders.READ,ZohoInventory.contacts.READ,ZohoInventory.compositeitems.READ,ZohoInventory.settings.READ,ZohoInventory.transferorders.READ`).
+`ZohoInventory.items.READ,ZohoInventory.purchaseorders.READ,ZohoInventory.contacts.READ,ZohoInventory.compositeitems.READ,ZohoInventory.settings.READ,ZohoInventory.transferorders.READ,ZohoInventory.salesorders.READ`).
 Without the compositeitems scope the reorder list still refreshes; only the
-warehouse views don't. Without transferorders the warehouse views load, just
+location views don't. Without transferorders the location views load, just
 without the TO tags under In transit.
+
+The Zoho user who generates the Self Client code must have **every location**
+under Accessible Locations (Zoho → Settings → Users → the user → pencil next
+to Accessible Locations), even ones that hold no stock. Missing one, Zoho
+leaves stock on hand off every item, so the reorder list reads all stock as 0.
 
 ## Later: connecting to Shopify
 

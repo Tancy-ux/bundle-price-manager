@@ -1068,7 +1068,7 @@ function App() {
 
 // the Stock page's tables, picked with the switch at its top
 const ZOHO_TABLES = [
-  ["items", "Items by warehouse"],
+  ["items", "Items by location"],
   ["composites", "Composite items"],
   ["marble", "Marble Atelier"],
   ["ceramitec", "Ceramitec bundles"],
@@ -5954,7 +5954,7 @@ function WarehouseStock({ ws, rows, q, kind, headerWith, topOffset }) {
             ["below", "Below reorder", "On hand under the reorder point", "var(--amber)"],
             ["short", "Still short", "Even after open POs", "var(--clay)"],
             ["committed", "Has committed", "On sales orders, not shipped", "var(--amber)"],
-            ["transit", "In transit", "On a transfer between warehouses", "var(--plum)"],
+            ["transit", "In transit", "On a transfer between locations", "var(--plum)"],
           ].map(([k, label, hint, color]) => (
             <button
               key={k}
@@ -6001,7 +6001,7 @@ function WarehouseStock({ ws, rows, q, kind, headerWith, topOffset }) {
           >
           <div style={{ ...grid, padding: "10px 16px 0", fontSize: 10.5, letterSpacing: 1 }}>
             <div style={whStickyName} />
-            {group("Stock by warehouse", whs.length, "var(--muted)", "var(--line)")}
+            {group("Stock by location", whs.length, "var(--muted)", "var(--line)")}
             {group("On the way", 2, "var(--muted)", "var(--line)")}
             {group("Totals", 3, "var(--sage)", "var(--sageDim)")}
           </div>
@@ -6012,7 +6012,7 @@ function WarehouseStock({ ws, rows, q, kind, headerWith, topOffset }) {
                 {th(w.name, `wh:${w.id}`, "On hand here, with committed (on sales orders, not shipped yet) under it — click to sort")}
               </React.Fragment>
             ))}
-            {th("In transit", "transit", "On a transfer between your warehouses, not received yet — click a TO to see it — click to sort")}
+            {th("In transit", "transit", "On a transfer between your locations, not received yet — click a TO to see it — click to sort")}
             {th("Incoming", "incoming", "Still to come on open purchase orders — click a PO to see it — click to sort")}
             {th("On hand", "onHand")}
             {th("Committed", "committed")}
@@ -6042,15 +6042,15 @@ function WarehouseStock({ ws, rows, q, kind, headerWith, topOffset }) {
           : kind === "marble"
             ? "The Marble Atelier line (Claude, Horizon, Arc, Pivot marble and Pivot vases) — live-on-Shopify items plus any composites. "
             : "Every active composite item in Zoho, apart from the Marble Atelier line. "}
-        Each warehouse shows stock on hand, with committed (on sales orders,
+        Each location shows stock on hand, with committed (on sales orders,
         not shipped yet) under it; a dash means zero. In transit is on a
-        transfer between warehouses, not received yet; incoming is still to
+        transfer between locations, not received yet; incoming is still to
         come on open POs (click a TO or PO number to see the whole
         order{ws.transferError ? " — TO links didn't load on the last refresh" : ""}). Under available: how short
         of the reorder point an item is after incoming, or ✓ when POs cover it.
         On hand, committed and available match
-        Zoho's Accounting Stock, leaving out inactive warehouses (Studio,
-        Design Office). Out of stock = nothing available. Updated with every Zoho
+        Zoho's Accounting Stock, leaving out inactive locations (Head Office,
+        Mumbai). Out of stock = nothing available. Updated with every Zoho
         refresh{ws.syncedAt ? ` · last ${timeAgo(ws.syncedAt)}` : ""}.
       </p>
       {openDoc && (
