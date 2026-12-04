@@ -10,14 +10,18 @@ const {
 // on first load. Everything until then, and locally, where there's no sign-in.
 // This only tidies the screen; middleware.js enforces it.
 // catalog: see products, bundles, prices, Activity; catalogEdit: change them,
-// and Trash, Sync, Shopify pushes; sales: the Sales page and Sold column
+// and Trash, Sync, Shopify pushes; sales: the Sales page and Sold column;
+// team: the Team page (only where people sign in, so off locally)
 const CAN = {
   catalog: true,
   catalogEdit: true,
   zoho: true,
   zohoEdit: true,
-  sales: true
+  sales: true,
+  team: false
 };
+// may this person open that tab
+const canOpen = k => k === "zoho" ? CAN.zoho : k === "sales" ? CAN.sales : k === "team" ? CAN.team : CAN.catalog;
 const money = n => isNaN(n) || n == null ? "—" : new Intl.NumberFormat(undefined, {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
@@ -223,7 +227,8 @@ function App() {
         CAN.zoho = perms.includes("zoho");
         CAN.zohoEdit = perms.includes("zoho-edit");
         CAN.sales = perms.includes("sales");
-        if (!CAN.catalog) setTab("zoho");
+        CAN.team = perms.includes("team");
+        if (!CAN.catalog) setTab(["zoho", "sales", "team"].find(canOpen) || "zoho");
       }
       const initial = {
         products: d.products || [],
@@ -722,9 +727,7 @@ function App() {
   // changes made from other browsers since this one last looked at Activity
   const newActivity = activity.filter(a => a.at > activitySeenAt && !(CLIENT_ID && a.client === CLIENT_ID)).length;
   const openTab = k => {
-    if (!CAN.catalog && k !== "zoho") return;
-    if (k === "sales" && !CAN.sales) return;
-    if (k === "activity" && !CAN.catalog) return;
+    if (!canOpen(k)) return;
     setTab(k);
     if (k === "products") setProductJumpQuery("");
     if (k === "todo" || k === "bundles") setBundleJumpTarget(null);
@@ -737,7 +740,7 @@ function App() {
   }, /*#__PURE__*/React.createElement(Sidebar, {
     tab: tab,
     onTab: openTab,
-    groups: CAN.catalog ? [["Inventory", [["zoho"], ...(CAN.sales ? [["sales"]] : [])]], ["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length, true], ["archive"]]]] : [["Inventory", [["zoho"]]]]
+    groups: [["Inventory", [["zoho"], ["sales"]].filter(([k]) => canOpen(k))], ...(CAN.catalog ? [["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length, true], ["archive"]]]] : []), ["Settings", [["team"]].filter(([k]) => canOpen(k))]].filter(([, items]) => items.length)
   }, CAN.catalog && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "sbStats"
   }, /*#__PURE__*/React.createElement("b", null, products.length), " products \xB7 ", /*#__PURE__*/React.createElement("b", null, bundles.length), " bundles", CAN.catalogEdit ? /*#__PURE__*/React.createElement("div", {
@@ -792,7 +795,7 @@ function App() {
     title: pageTitle,
     onHeight: setHeaderH,
     onSlots: setBarSlots
-  }), !["bundles", "products", "zoho", "sales"].includes(tab) && /*#__PURE__*/React.createElement(InBar, {
+  }), !["bundles", "products", "zoho", "sales", "team"].includes(tab) && /*#__PURE__*/React.createElement(InBar, {
     slot: "search",
     key: "search:" + tab
   }, /*#__PURE__*/React.createElement(GlobalSearch, {
@@ -949,6 +952,9 @@ function App() {
   }), tab === "activity" && CAN.catalog && /*#__PURE__*/React.createElement(Activity, {
     log: activity,
     seenAt: activitySeenAt
+  }), tab === "team" && CAN.team && /*#__PURE__*/React.createElement(Team, {
+    askConfirm: askConfirm,
+    flash: flash
   }))))));
 }
 
@@ -1001,7 +1007,8 @@ const TAB_LABELS = {
   bundles: "Bundles",
   todo: "To do",
   archive: "Archive",
-  activity: "Activity"
+  activity: "Activity",
+  team: "Team"
 };
 const NAV_ICONS = {
   zoho: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("path", {
@@ -1062,6 +1069,13 @@ const NAV_ICONS = {
     r: "9"
   }), /*#__PURE__*/React.createElement("path", {
     d: "M12 7v5l3 2"
+  })),
+  team: /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("circle", {
+    cx: "9",
+    cy: "8",
+    r: "3.5"
+  }), /*#__PURE__*/React.createElement("path", {
+    d: "M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"
   }))
 };
 
@@ -6254,6 +6268,361 @@ function Activity({
     minute: "2-digit"
   }))))));
 }
+
+// The Team page: everyone who can sign in, and what each may do. Saved by
+// api/team.js; lib/auth.js lists the permissions (doc.perms).
+function Team({
+  askConfirm,
+  flash
+}) {
+  const [doc, setDoc] = useState(null); // { users, perms, backup, me }
+  const [err, setErr] = useState(null);
+  const [editing, setEditing] = useState(null); // a person's id, "new", or null
+
+  const load = () => fetch("/api/team").then(async r => {
+    // the local server has no sign-in, so no Team either
+    if (r.status === 404) throw new Error("The Team page works on the hosted site, where people sign in.");
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Couldn't load the team. Try again in a minute.");
+    setDoc(d);
+    setErr(null);
+  }).catch(e => setErr(e.message || "Couldn't load the team. Try again in a minute."));
+  useEffect(() => {
+    load();
+  }, []);
+
+  // → true if it saved
+  const send = async (method, body, query = "") => {
+    try {
+      const r = await fetch("/api/team" + query, {
+        method,
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: body ? JSON.stringify(body) : undefined
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        flash(d.error || "Couldn't save. Try again.");
+        return false;
+      }
+      await load();
+      return true;
+    } catch {
+      flash("Couldn't reach the server");
+      return false;
+    }
+  };
+  const remove = async u => {
+    const ok = await askConfirm({
+      title: `Remove ${u.name}?`,
+      detail: "They won't be able to sign in any more. You can add them again later.",
+      confirmLabel: "Remove"
+    });
+    if (ok && (await send("DELETE", null, `?id=${encodeURIComponent(u.id)}`))) flash(`Removed ${u.name}`);
+  };
+  if (err) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...card,
+      color: "var(--muted)",
+      fontSize: 14
+    }
+  }, err);
+  if (!doc) return /*#__PURE__*/React.createElement("div", {
+    style: {
+      color: "var(--muted)",
+      fontSize: 14
+    }
+  }, "Loading\u2026");
+  const label = new Map(doc.perms.map(p => [p.key, p.label]));
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      maxWidth: 860
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 12,
+      alignItems: "flex-start",
+      marginBottom: 14
+    }
+  }, /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...note,
+      margin: 0,
+      flex: 1
+    }
+  }, "Everyone here signs in with their name or email and the password you set. Changes to access apply within a few seconds. A new password signs that person out."), editing !== "new" && /*#__PURE__*/React.createElement("button", {
+    onClick: () => setEditing("new"),
+    style: btnPri
+  }, "Add person")), editing === "new" && /*#__PURE__*/React.createElement(PersonForm, {
+    perms: doc.perms,
+    isNew: true,
+    onCancel: () => setEditing(null),
+    onSave: async v => {
+      if (await send("POST", v)) {
+        setEditing(null);
+        flash(`Added ${v.name}`);
+      }
+    }
+  }), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gap: 8
+    }
+  }, doc.users.map(u => editing === u.id ? /*#__PURE__*/React.createElement(PersonForm, {
+    key: u.id,
+    perms: doc.perms,
+    initial: u,
+    isMe: u.id === doc.me,
+    onCancel: () => setEditing(null),
+    onSave: async v => {
+      if (await send("PATCH", {
+        id: u.id,
+        ...v
+      })) {
+        setEditing(null);
+        flash(`Saved ${v.name}`);
+      }
+    }
+  }) : /*#__PURE__*/React.createElement("div", {
+    key: u.id,
+    style: {
+      ...card,
+      display: "flex",
+      gap: 12,
+      alignItems: "center"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      fontWeight: 600,
+      fontSize: 14.5
+    }
+  }, u.name, u.id === doc.me && /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...permPill,
+      marginLeft: 8
+    }
+  }, "you"), u.email && /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontWeight: 400,
+      color: "var(--muted)",
+      marginLeft: 8,
+      fontSize: 13
+    }
+  }, u.email)), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: 5,
+      marginTop: 6
+    }
+  }, u.perms.length ? u.perms.map(k => /*#__PURE__*/React.createElement("span", {
+    key: k,
+    style: permPill
+  }, label.get(k) || k)) : /*#__PURE__*/React.createElement("span", {
+    style: {
+      fontSize: 12.5,
+      color: "var(--clay)"
+    }
+  }, "No access yet"))), /*#__PURE__*/React.createElement("button", {
+    onClick: () => setEditing(u.id),
+    style: btnSec
+  }, "Edit"), u.id !== doc.me && /*#__PURE__*/React.createElement("button", {
+    onClick: () => remove(u),
+    style: xBtn,
+    title: `Remove ${u.name}`,
+    "aria-label": `Remove ${u.name}`
+  }, "\u2715"))), !doc.users.length && /*#__PURE__*/React.createElement("div", {
+    style: {
+      ...card,
+      color: "var(--muted)",
+      fontSize: 14
+    }
+  }, "Nobody added yet.")), doc.backup.length > 0 && /*#__PURE__*/React.createElement("p", {
+    style: {
+      ...note,
+      marginTop: 16
+    }
+  }, "Backup sign-in: ", doc.backup.join(", "), " can always sign in with full access using the password in APP_USERS in Vercel, even if removed here. Change that in Vercel."));
+}
+
+// adding or changing one person. initial: their current details (editing)
+function PersonForm({
+  perms,
+  initial,
+  isNew,
+  isMe,
+  onSave,
+  onCancel
+}) {
+  const [name, setName] = useState(initial?.name || "");
+  const [email, setEmail] = useState(initial?.email || "");
+  const [password, setPassword] = useState("");
+  const [picked, setPicked] = useState(initial?.perms || ["catalog", "zoho"]);
+  const [busy, setBusy] = useState(false);
+  const all = perms.map(p => p.key);
+
+  // editing something means seeing it, so these go together
+  const toggle = k => setPicked(cur => {
+    const on = new Set(cur);
+    if (on.has(k)) {
+      on.delete(k);
+      if (k === "catalog") on.delete("catalog-edit");
+      if (k === "zoho") on.delete("zoho-edit");
+    } else {
+      on.add(k);
+      if (k === "catalog-edit") on.add("catalog");
+      if (k === "zoho-edit") on.add("zoho");
+    }
+    return all.filter(x => on.has(x));
+  });
+  const presets = [["Everything", all], ["View only", ["catalog", "zoho"]], ["Nothing", []]];
+  const submit = async e => {
+    e.preventDefault();
+    setBusy(true);
+    await onSave({
+      name: name.trim(),
+      email: email.trim(),
+      perms: picked,
+      ...(password ? {
+        password
+      } : {})
+    });
+    setBusy(false);
+  };
+  return /*#__PURE__*/React.createElement("form", {
+    onSubmit: submit,
+    style: {
+      ...card,
+      display: "grid",
+      gap: 14,
+      marginBottom: 8,
+      borderColor: "var(--ink)"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+      gap: 10
+    }
+  }, /*#__PURE__*/React.createElement("label", {
+    style: lbl
+  }, "Name", /*#__PURE__*/React.createElement("input", {
+    value: name,
+    onChange: e => setName(e.target.value),
+    style: inp,
+    required: true,
+    autoFocus: isNew
+  })), /*#__PURE__*/React.createElement("label", {
+    style: lbl
+  }, "Email (optional, they can sign in with it)", /*#__PURE__*/React.createElement("input", {
+    type: "email",
+    value: email,
+    onChange: e => setEmail(e.target.value),
+    style: inp
+  })), /*#__PURE__*/React.createElement("label", {
+    style: lbl
+  }, isNew ? "Password" : "New password", /*#__PURE__*/React.createElement("input", {
+    type: "text",
+    value: password,
+    onChange: e => setPassword(e.target.value),
+    placeholder: isNew ? "at least 6 characters" : "leave blank to keep theirs",
+    required: isNew,
+    minLength: 6,
+    autoComplete: "new-password",
+    spellCheck: false,
+    style: inp
+  }))), /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 6,
+      marginBottom: 8
+    }
+  }, /*#__PURE__*/React.createElement("span", {
+    style: {
+      ...lbl,
+      flexDirection: "row",
+      marginRight: 4
+    }
+  }, "Access"), presets.map(([text, keys]) => /*#__PURE__*/React.createElement("button", {
+    key: text,
+    type: "button",
+    onClick: () => setPicked(isMe ? [...new Set([...keys, "team"])] : keys),
+    style: catPill(picked.length === keys.length && keys.every(k => picked.includes(k)))
+  }, text))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "grid",
+      gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+      gap: 6
+    }
+  }, perms.map(p => {
+    const locked = isMe && p.key === "team"; // can't lock yourself out
+    return /*#__PURE__*/React.createElement("label", {
+      key: p.key,
+      style: {
+        display: "flex",
+        gap: 8,
+        alignItems: "flex-start",
+        fontSize: 13.5,
+        cursor: locked ? "default" : "pointer"
+      },
+      title: locked ? "You can't take Team away from yourself" : undefined
+    }, /*#__PURE__*/React.createElement("input", {
+      type: "checkbox",
+      checked: picked.includes(p.key),
+      disabled: locked,
+      onChange: () => toggle(p.key),
+      style: {
+        marginTop: 3
+      }
+    }), /*#__PURE__*/React.createElement("span", null, /*#__PURE__*/React.createElement("b", {
+      style: {
+        fontWeight: 600
+      }
+    }, p.label), /*#__PURE__*/React.createElement("span", {
+      style: {
+        display: "block",
+        color: "var(--muted)",
+        fontSize: 12
+      }
+    }, p.detail)));
+  }))), /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: "flex",
+      gap: 8
+    }
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "submit",
+    disabled: busy,
+    style: btnPri
+  }, busy ? "Saving…" : isNew ? "Add" : "Save"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: onCancel,
+    style: btnSec
+  }, "Cancel")));
+}
+const card = {
+  background: "var(--card)",
+  border: "1px solid var(--line)",
+  borderRadius: 6,
+  padding: "12px 14px"
+};
+const permPill = {
+  fontSize: 11,
+  fontWeight: 600,
+  padding: "2px 8px",
+  borderRadius: 999,
+  border: "1px solid var(--line)",
+  color: "var(--muted)",
+  background: "#fff"
+};
 function Trash({
   trash,
   onRestore

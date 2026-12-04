@@ -1,9 +1,9 @@
 // Sign-in. POST {name, password} sets the session cookie for that person (see
-// lib/auth.js).
+// lib/auth.js). name may also be their email, if the Team page has one.
 // Wrong passwords are limited per address, so the password can't be guessed
 // by sending many tries at once.
 import { Redis } from "@upstash/redis";
-import { findUser, sessionCookie } from "../lib/auth.js";
+import { findUser, sessionCookie, seedFromEnv } from "../lib/auth.js";
 
 const MAX_FAILS = 10;
 const WINDOW_S = 15 * 60;
@@ -39,10 +39,12 @@ export default async function handler(req, res) {
   if (tries > MAX_FAILS) {
     return res.status(429).json({ error: "Too many wrong tries. Wait 15 minutes." });
   }
+  // the first sign-in copies APP_USERS onto the Team page
+  await seedFromEnv();
   const user = await findUser(req.body?.name, req.body?.password);
   if (!user) {
     await new Promise((ok) => setTimeout(ok, 800));
-    return res.status(401).json({ error: "Wrong name or password" });
+    return res.status(401).json({ error: "Wrong name, email or password" });
   }
   if (r) await r.del(key).catch(() => {});
   res.setHeader("Set-Cookie", await sessionCookie(user));

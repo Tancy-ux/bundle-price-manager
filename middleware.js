@@ -1,6 +1,6 @@
 // Decides who reaches what on the hosted app (Vercel Edge Middleware).
-// Everyone signs in at /login with their name and password, and each API call
-// needs a permission from their role (see ROLES in lib/auth.js).
+// Everyone signs in at /login with their name (or email) and password, and each
+// API call needs one of their permissions (see PERMS in lib/auth.js).
 // Active only when APP_USERS or BASIC_AUTH_PASS is set (see lib/auth.js).
 // Otherwise the site is open, same as the local server.
 
@@ -9,11 +9,13 @@ import { authEnabled, whoIs, can } from "./lib/auth.js";
 
 const OPEN_PATHS = new Set(["/login", "/login.html", "/api/login", "/api/logout", "/theme.css"]);
 
-// what each API call needs (any one of the list); every other API call (Sync,
-// Shopify pushes) needs catalog-edit. api/data.js trims what GET returns to
-// what the person may see.
+// what each API call needs (any one of the list; true: being signed in is
+// enough); every other API call (Sync, Shopify pushes) needs catalog-edit.
+// api/data.js trims what GET returns to what the person may see.
+const TEAM = ["team"];
 const API_NEEDS = {
-  "/api/data": { GET: ["catalog", "zoho"], PUT: ["catalog-edit"] },
+  "/api/data": { GET: true, PUT: ["catalog-edit"] },
+  "/api/team": { GET: TEAM, POST: TEAM, PATCH: TEAM, DELETE: TEAM },
   "/api/sales": { GET: ["sales"] },
   "/api/reorder": { GET: ["zoho"], POST: ["zoho-edit"], PATCH: ["zoho-edit"] },
 };
@@ -35,7 +37,8 @@ export default async function middleware(req) {
     if (path.startsWith("/api/")) return json(401, { error: "Signed out, sign in again", signin: true });
     return Response.redirect(new URL("/login", url), 302);
   }
-  if (path.startsWith("/api/") && !can(person, API_NEEDS[path]?.[req.method] || "catalog-edit")) {
+  const needs = API_NEEDS[path]?.[req.method] || "catalog-edit";
+  if (path.startsWith("/api/") && needs !== true && !can(person, needs)) {
     return json(403, { error: "You don't have access to this" });
   }
   return next();

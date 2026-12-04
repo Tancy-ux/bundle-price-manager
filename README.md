@@ -108,11 +108,13 @@ hosted copy instead uses **`api/data.js`** (a Vercel function) backed by
    `Tanushree:admin:xxxx,Mansi:viewer:yyyy` (no commas in a password, no colons
    in a name). Roles: `admin` can do everything; `viewer` can look at every
    page except Sales and Trash, and can't change anything (no edits, Sync,
-   Shopify pushes, or Zoho Refresh, notes, dates or quantities). Roles are defined in `ROLES` in `lib/auth.js`, so a new kind
-   of access is a new line there. Each person signs in with their name
-   (capitals and spaces don't matter) and their password, and Activity shows
-   who made each change. Once `APP_USERS` is set, `BASIC_AUTH_PASS` no longer
-   signs anyone in. Redeploy after changing it. With only `BASIC_AUTH_PASS`,
+   Shopify pushes, or Zoho Refresh, notes, dates or quantities). The first
+   sign-in copies everyone in `APP_USERS` onto the **Team** page, and from
+   then on people are added, removed and given access there (see "Sharing it
+   with the team" below). After that only the `admin`s in `APP_USERS` still
+   sign in from it, as a backup way in. Keep `APP_USERS` set: without it (and
+   without `BASIC_AUTH_PASS`) the site is open. Once `APP_USERS` is set,
+   `BASIC_AUTH_PASS` no longer signs anyone in. With only `BASIC_AUTH_PASS`,
    any name works with that password.
 5. **Load your catalog once.** Locally, make a `.env` file next to
    `package.json` with the two `UPSTASH_REDIS_REST_*` values (copy from the
@@ -314,9 +316,16 @@ inactive locations (Head Office, Mumbai), which are left out. Items is cut
 down to SKUs active in this catalog (i.e. live on Shopify); Composite items is
 every active composite in Zoho. Both are pulled with the same refresh.
 
-**Sharing it with the team:** everyone signs in with their own name and
-password (`APP_USERS`, above), and sees only what their role allows;
-`middleware.js` checks the role on every request. The old no-password
+**Sharing it with the team:** the **Team** page (Settings, in the sidebar,
+for people with the Team permission) lists everyone who can sign in. Add a
+person with a name, an optional email and a password you choose and tell
+them, and tick what they may do: see or edit the catalog, see or edit Zoho,
+Sales, and Team itself. They sign in with their name or email. Access changes
+apply within about 10 seconds; a new password, or removing them, signs them
+out. People are stored in Redis (`bundle-manager:users`, see `lib/users.js`)
+with PBKDF2-hashed passwords; the permissions are listed in `PERMS` in
+`lib/auth.js`, and `middleware.js` checks them on every request. You can't
+remove yourself or take Team away from yourself. The old no-password
 `/inventory` link now just opens the main page, which asks them to sign in.
 Price changes made from the old team page still show as "Team edited" in
 History.

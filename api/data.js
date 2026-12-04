@@ -39,7 +39,7 @@ const EMPTY = { products: [], bundles: [], trash: [], updatedAt: null };
 
 // what each person gets: everything with catalog-edit; without it no Trash;
 // without catalog only what the Zoho tab uses (which SKUs are live, and their
-// names), no prices, bundles or log
+// names), no prices, bundles or log; with neither, nothing
 const forViewer = (doc) => ({ ...doc, trash: [] });
 const forZohoOnly = (doc) => ({
   products: (doc.products || []).map(({ id, sku, name, active }) => ({ id, sku, name, active })),
@@ -61,7 +61,13 @@ export default async function handler(req, res) {
       const data = (await redis.get(KEY)) || EMPTY;
       // me: who this is and what they may do, so the page shows only that
       const me = { name: person?.name || null, perms: person?.perms || [] };
-      const shown = catalogEdit ? data : catalog ? forViewer(data) : forZohoOnly(data);
+      const shown = catalogEdit
+        ? data
+        : catalog
+          ? forViewer(data)
+          : can(person, "zoho")
+            ? forZohoOnly(data)
+            : { ...EMPTY, activity: [] };
       return res.status(200).json({ ...shown, me });
     }
 
