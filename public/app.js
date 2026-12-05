@@ -190,6 +190,7 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [ready, setReady] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState(null);
+  const [myName, setMyName] = useState(null); // who's signed in (shown by Sign out)
   const [syncing, setSyncing] = useState(false);
   // Zoho reorder list — its own document, separate from the Shopify catalog
   const [reorder, setReorder] = useState({
@@ -228,6 +229,7 @@ function App() {
         CAN.zohoEdit = perms.includes("zoho-edit");
         CAN.sales = perms.includes("sales");
         CAN.team = perms.includes("team");
+        setMyName(d.me.name || null);
         if (!CAN.catalog) setTab(["zoho", "sales", "team"].find(canOpen) || "zoho");
       }
       const initial = {
@@ -740,7 +742,7 @@ function App() {
   }, /*#__PURE__*/React.createElement(Sidebar, {
     tab: tab,
     onTab: openTab,
-    groups: [["Inventory", [["zoho"], ["sales"]].filter(([k]) => canOpen(k))], ...(CAN.catalog ? [["Catalog", [["products"], ["bundles"]]], ["Upkeep", [["todo", staleList.length, true], ["archive"]]]] : []), ["Settings", [["team"]].filter(([k]) => canOpen(k))]].filter(([, items]) => items.length)
+    groups: [["Zoho", [["zoho"], ["sales"]].filter(([k]) => canOpen(k))], ...(CAN.catalog ? [["Catalog", [["products"], ["bundles"]]], ["Needs attention", [["todo", staleList.length, true], ["archive"]]]] : []), ["Settings", [["team"]].filter(([k]) => canOpen(k))]].filter(([, items]) => items.length)
   }, CAN.catalog && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("div", {
     className: "sbStats"
   }, /*#__PURE__*/React.createElement("b", null, products.length), " products \xB7 ", /*#__PURE__*/React.createElement("b", null, bundles.length), " bundles", CAN.catalogEdit ? /*#__PURE__*/React.createElement("div", {
@@ -769,7 +771,7 @@ function App() {
     "aria-hidden": "true"
   }, NAV_ICONS.activity)))), location.protocol === "https:" && /*#__PURE__*/React.createElement("button", {
     className: "sbSync",
-    title: "Sign out",
+    title: myName ? `Signed in as ${myName}. Click to sign out` : "Sign out",
     onClick: async () => {
       await fetch("/api/logout", {
         method: "POST"
@@ -781,7 +783,17 @@ function App() {
     "aria-hidden": "true"
   }, /*#__PURE__*/React.createElement("path", {
     d: "M10 4H5v16h5M9 12h11M16 8l4 4-4 4"
-  })), /*#__PURE__*/React.createElement("span", null, "Sign out"))), /*#__PURE__*/React.createElement("main", {
+  })), /*#__PURE__*/React.createElement("span", null, "Sign out"), myName && /*#__PURE__*/React.createElement("span", {
+    style: {
+      marginLeft: "auto",
+      minWidth: 0,
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+      fontWeight: 400,
+      opacity: 0.7
+    }
+  }, myName))), /*#__PURE__*/React.createElement("main", {
     className: "noScrollbar mainPad",
     style: {
       flex: 1,
@@ -862,7 +874,7 @@ function App() {
   })), tab === "todo" && /*#__PURE__*/React.createElement(PageSwitch, {
     value: todoView,
     onChange: setTodoView,
-    options: [["prices", `Prices to update (${staleList.length})`], ["stock", `Out of stock (${oosList.length})`]]
+    options: [["prices", `Price mismatches (${staleList.length})`], ["stock", `Out of stock (${oosList.length})`]]
   }), tab === "todo" && todoView === "prices" && /*#__PURE__*/React.createElement(Worklist, {
     staleList: staleList,
     bundles: bundles,
@@ -916,7 +928,7 @@ function App() {
   }), tab === "archive" && CAN.catalogEdit && /*#__PURE__*/React.createElement(PageSwitch, {
     value: archiveView,
     onChange: setArchiveView,
-    options: [["discontinued", `Discontinued (${discontinuedCount})`], ["trash", `Trash (${trash.length})`]]
+    options: [["discontinued", `Discontinued (${discontinuedCount})`], ["trash", `Deleted (${trash.length})`]]
   }), tab === "archive" && (!CAN.catalogEdit || archiveView === "discontinued") && /*#__PURE__*/React.createElement(Discontinued, {
     products: products,
     setProducts: setProducts,
@@ -959,7 +971,7 @@ function App() {
 }
 
 // the Stock page's tables, picked with the switch at its top
-const ZOHO_TABLES = [["items", "Items by location"], ["composites", "Composite items"], ["marble", "Marble Atelier"], ["ceramitec", "Ceramitec bundles"], ["reorder", "Reorder list"]];
+const ZOHO_TABLES = [["items", "All items"], ["composites", "Composite items"], ["marble", "Marble Atelier"], ["ceramitec", "Ceramitec bundles"], ["reorder", "To reorder"]];
 
 // picks what a page shows. Underlined tabs, so it doesn't read as one more
 // row of filter pills (same look on every page)
@@ -1005,7 +1017,7 @@ const TAB_LABELS = {
   sales: "Sales",
   products: "Products",
   bundles: "Bundles",
-  todo: "To do",
+  todo: "Fix bundles",
   archive: "Archive",
   activity: "Activity",
   team: "Team"
@@ -3889,8 +3901,9 @@ function Reorder({
   }, [table]);
   const [vendor, setVendor] = useState("Hollyhock");
   const [view, setView] = useState("below"); // reorder list filter: below | short | restocked | all
-  const [sortBy, setSortBy] = useState("vendor"); // vendor | name | stock | receive | expected
-  const [sortDir, setSortDir] = useState("asc");
+  // opens with the most still to receive on POs first (ties A–Z)
+  const [sortBy, setSortBy] = useState("receive"); // vendor | name | stock | receive | expected
+  const [sortDir, setSortDir] = useState("desc");
   const [refreshing, setRefreshing] = useState(false);
   // the sticky header's height, so the warehouse tables can fill the rest of
   // the screen (it remounts when the table changes, hence a callback ref)
@@ -5311,7 +5324,8 @@ function WarehouseStock({
   topOffset
 }) {
   const [filter, setFilter] = useState("all"); // all | oos | below | short | committed | transit
-  const [sortBy, setSortBy] = useState("name"); // name | wh:<id> | transit | incoming | onHand | committed | available
+  // opens with the most incoming on POs first (ties A–Z)
+  const [sortBy, setSortBy] = useState("incoming"); // name | wh:<id> | transit | incoming | onHand | committed | available
   // the PO / TO opened from an Incoming / In transit cell:
   // {kind: "po" | "to", id, fromId} (fromId = the row clicked)
   const [openDoc, setOpenDoc] = useState(null);
@@ -5320,7 +5334,7 @@ function WarehouseStock({
     id,
     fromId
   }), []);
-  const [sortDir, setSortDir] = useState("asc");
+  const [sortDir, setSortDir] = useState("desc");
   const whs = ws ? ws.warehouses : [];
   // typing in search stays snappy — the table catches up a beat later
   const dq = React.useDeferredValue(q);
@@ -6144,18 +6158,18 @@ const FIELD_NAMES = {
   sku: "SKU",
   items: "components",
   giftIncluded: "gift included",
-  skipped: "skipped in To do"
+  skipped: "skipped in Fix bundles"
 };
 function activityText(a) {
   switch (a.action) {
     case "added":
       return "Added";
     case "deleted":
-      return "Deleted (in Trash, can be restored)";
+      return "Deleted (can be restored from Archive → Deleted)";
     case "removed":
       return "Removed";
     case "restored":
-      return "Restored from Trash";
+      return "Restored from Deleted";
     case "renamed":
       return `Renamed from "${a.from}"`;
     case "price":
@@ -6648,14 +6662,14 @@ function Trash({
       fontSize: 26,
       margin: "0 0 6px"
     }
-  }, "Trash is empty"), /*#__PURE__*/React.createElement("p", {
+  }, "Nothing deleted"), /*#__PURE__*/React.createElement("p", {
     style: {
       color: "var(--muted)",
       maxWidth: 380,
       margin: "0 auto",
       lineHeight: 1.5
     }
-  }, "Deleted bundles and products land here. You can restore them anytime."));
+  }, "Deleted bundles and products land here. You can restore them any time."));
   return /*#__PURE__*/React.createElement("div", null, /*#__PURE__*/React.createElement("p", {
     style: {
       margin: "0 0 12px",

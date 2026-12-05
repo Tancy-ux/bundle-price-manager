@@ -107,7 +107,7 @@ hosted copy instead uses **`api/data.js`** (a Vercel function) backed by
    `Name:role:password` with a comma between people, e.g.
    `Tanushree:admin:xxxx,Mansi:viewer:yyyy` (no commas in a password, no colons
    in a name). Roles: `admin` can do everything; `viewer` can look at every
-   page except Sales and Trash, and can't change anything (no edits, Sync,
+   page except Sales and Archive → Deleted, and can't change anything (no edits, Sync,
    Shopify pushes, or Zoho Refresh, notes, dates or quantities). The first
    sign-in copies everyone in `APP_USERS` onto the **Team** page, and from
    then on people are added, removed and given access there (see "Sharing it
@@ -308,7 +308,7 @@ same list as Zoho's *Vendor → Order Now* screen.
 - Stored under its own Redis key `bundle-manager:reorder` (locally
   `data/reorder.json`), never mixed into the catalog document.
 
-**Items by location / Composite items:** two more views in the same tab, with
+**All items / Composite items:** two more views in the same tab, with
 stock on hand and committed per active Zoho location that holds stock, in
 transit (on a transfer, not received yet), then on hand / committed /
 available matching Zoho's **Accounting Stock** box — minus anything sitting in
@@ -334,7 +334,7 @@ History.
 product or bundle is logged by the server (see `lib/activity.js`), with
 who made it. Admins and viewers can see it. The Activity button beside Sync shows a
 small dot when another browser has changed something since you last looked. Bundle price changes are left to History.
-Nothing is deleted for good: Trash can only be emptied by restoring.
+Nothing is deleted for good: Archive → Deleted can only be emptied by restoring.
 
 **Sales table:** pieces and value per item for the last month, 6 months and
 year, from Zoho sales orders. Admin only. `.github/workflows/zoho-sales.yml`
