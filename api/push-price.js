@@ -49,6 +49,10 @@ export default async function handler(req, res) {
     if ((kind !== "product" && kind !== "bundle") || !id || typeof price !== "number") {
       return res.status(400).json({ error: "kind (product|bundle), id, and numeric price are required" });
     }
+    // this goes to the live store: never a zero, negative or broken price
+    if (!Number.isFinite(price) || price <= 0) {
+      return res.status(400).json({ error: "Set a price above 0 before pushing it to Shopify" });
+    }
 
     const store = process.env.SHOPIFY_STORE;
     const token = process.env.SHOPIFY_ADMIN_TOKEN;

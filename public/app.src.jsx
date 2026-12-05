@@ -60,7 +60,14 @@ function matchText(query, haystack) {
 
 async function apiGet() {
   const r = await fetch("/api/data");
-  return r.json();
+  const d = await r.json();
+  // signed out (or the session ran out) since the page opened: an empty
+  // catalog would look like everything was lost, so go and sign in instead
+  if (d && d.signin) {
+    location.assign("/login");
+    return new Promise(() => {});
+  }
+  return d;
 }
 
 // Diff-based save: only what actually changed since the last confirmed save
@@ -4662,8 +4669,9 @@ function Reorder({ doc, setDoc, stickyTop, flash, products, table }) {
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
       setDoc((d) => ({ ...d, items: { ...d.items, [id]: j.row } }));
-    } catch {
-      flash("Couldn't save — check your connection and try again");
+    } catch (e) {
+      // the server's reason (e.g. "Signed out, sign in again") when there is one
+      flash(e.message && !/fetch|JSON/i.test(e.message) ? e.message : "Couldn't save — check your connection and try again");
     }
   };
 
@@ -4683,8 +4691,8 @@ function Reorder({ doc, setDoc, stickyTop, flash, products, table }) {
       const j = await r.json();
       if (!j.ok) throw new Error(j.error);
       setDoc((d) => ({ ...d, manual: { ...(d.manual || {}), [key]: j.row } }));
-    } catch {
-      flash("Couldn't save — check your connection and try again");
+    } catch (e) {
+      flash(e.message && !/fetch|JSON/i.test(e.message) ? e.message : "Couldn't save — check your connection and try again");
     }
   };
 

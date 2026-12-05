@@ -63,7 +63,14 @@ function matchText(query, haystack) {
 }
 async function apiGet() {
   const r = await fetch("/api/data");
-  return r.json();
+  const d = await r.json();
+  // signed out (or the session ran out) since the page opened: an empty
+  // catalog would look like everything was lost, so go and sign in instead
+  if (d && d.signin) {
+    location.assign("/login");
+    return new Promise(() => {});
+  }
+  return d;
 }
 
 // Diff-based save: only what actually changed since the last confirmed save
@@ -4048,8 +4055,9 @@ function Reorder({
           [id]: j.row
         }
       }));
-    } catch {
-      flash("Couldn't save — check your connection and try again");
+    } catch (e) {
+      // the server's reason (e.g. "Signed out, sign in again") when there is one
+      flash(e.message && !/fetch|JSON/i.test(e.message) ? e.message : "Couldn't save — check your connection and try again");
     }
   };
 
@@ -4086,8 +4094,8 @@ function Reorder({
           [key]: j.row
         }
       }));
-    } catch {
-      flash("Couldn't save — check your connection and try again");
+    } catch (e) {
+      flash(e.message && !/fetch|JSON/i.test(e.message) ? e.message : "Couldn't save — check your connection and try again");
     }
   };
 

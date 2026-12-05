@@ -4,7 +4,7 @@
 // one pass — see lib/shopifySync.js for the actual diff/merge logic.
 //
 // Throttled to once per 2h (enforced here, not just in the UI) since it's
-// reachable by anyone who can load the app.
+// reachable by anyone with the catalog-edit permission.
 //
 // Env vars needed (Vercel project → Settings → Environment Variables):
 //   UPSTASH_REDIS_REST_URL   / KV_REST_API_URL     (same as api/data.js)
